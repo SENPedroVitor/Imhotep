@@ -1,9 +1,11 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod chrome;
+use chrome::*;
 mod kendrick;
 mod web;
-const INK: C = C::from_rgb(38, 47, 46);
-const JADE: C = C::from_rgb(18, 115, 101);
-const CLOUD: C = C::from_rgb(250, 249, 245);
+const INK: C = C::from_rgb(51, 51, 56);
+const ACCENT: C = C::from_rgb(86, 91, 255);
+const CLOUD: C = C::WHITE;
 use base64::Engine;
 use egui_macroquad::egui::{self, Color32 as C, RichText as T};
 use macroquad::prelude::*;
@@ -95,8 +97,9 @@ async fn main() {
     let mut center = egui::Vec2::ZERO;
     let mut note = String::new();
     let mut fit = true;
+    let mut last_area = egui::Vec2::ZERO;
     let mut focus = false;
-    let mut dashboard = false;
+    let mut grid = false;
     let mut initialized = false;
     let mut collapsed = std::collections::HashSet::new();
     let mut web = web::Web::default();
@@ -107,6 +110,9 @@ async fn main() {
         egui_macroquad::ui(|ctx| {
             if !initialized {
                 let mut style = egui::Style::default();
+                style
+                    .text_styles
+                    .insert(egui::TextStyle::Body, egui::FontId::proportional(12.));
                 style.visuals = egui::Visuals::light();
                 style.visuals.panel_fill = CLOUD;
                 style.visuals.window_fill = CLOUD;
@@ -119,20 +125,20 @@ async fn main() {
                     &mut style.visuals.widgets.noninteractive,
                     &mut style.visuals.widgets.open,
                 ] {
-                    w.corner_radius = 11.into();
+                    w.corner_radius = 7.into();
                 }
-                style.visuals.widgets.hovered.weak_bg_fill = C::from_rgb(219, 237, 228);
+                style.visuals.widgets.hovered.weak_bg_fill = PALE;
                 style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
                 style.visuals.widgets.noninteractive.bg_stroke =
-                    egui::Stroke::new(1., C::from_rgb(226, 226, 218));
-                style.visuals.widgets.active.weak_bg_fill = C::from_rgb(195, 227, 216);
-                style.visuals.selection.stroke = egui::Stroke::new(1., JADE);
+                    egui::Stroke::new(1., C::from_gray(232));
+                style.visuals.widgets.active.weak_bg_fill = PALE;
+                style.visuals.selection.stroke = egui::Stroke::new(1., ACCENT);
                 style.spacing.window_margin = 14.into();
                 style.visuals.override_text_color = Some(INK);
-                style.visuals.widgets.inactive.weak_bg_fill = C::from_rgb(237, 237, 230);
+                style.visuals.widgets.inactive.weak_bg_fill = FIELD;
                 style.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                style.visuals.selection.bg_fill = C::from_rgb(203, 233, 220);
-                style.spacing.button_padding = egui::vec2(8., 5.);
+                style.visuals.selection.bg_fill = PALE;
+                style.spacing.button_padding = egui::vec2(6., 4.);
                 style.spacing.item_spacing = egui::vec2(5., 4.);
                 ctx.set_style(style);
                 initialized = true;
@@ -196,136 +202,53 @@ async fn main() {
                 .map(|p| text(&p["name"]))
                 .unwrap_or("Imhotep");
             let layers = list(&state["layers"]);
-            egui::TopBottomPanel::top("tabs")
-                .exact_height(55.)
-                .show(ctx, |ui| {
-                    ui.horizontal_centered(|ui| {
-                        ui.add_space(7.);
-                        let (logo, _) =
-                            ui.allocate_exact_size(egui::vec2(32., 32.), egui::Sense::hover());
-                        ui.painter().circle_filled(logo.center(), 16., JADE);
-                        for i in 0..3 {
-                            let offset = (i as f32 - 1.) * 5.;
-                            ui.painter().rect_filled(
-                                egui::Rect::from_center_size(
-                                    logo.center() + egui::vec2(0., offset),
-                                    egui::vec2(8. + 5. * i as f32, 3.),
-                                ),
-                                1.5,
-                                CLOUD,
-                            );
-                        }
-                        ui.label(T::new("Imhotep").size(19.).strong().color(INK));
-                        ui.add_space(14.);
-                        if ui.selectable_label(dashboard, "Projetos").clicked() {
-                            dashboard = !dashboard;
-                            web.open = false;
-                        }
-                        if ui.selectable_label(web.open, "Navegador").clicked() {
-                            dashboard = false;
-                            if web.open {
+
+            if web.open {
+                egui::TopBottomPanel::top("browser-header")
+                    .exact_height(43.)
+                    .show(ctx, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            if ui.button("‹   Voltar ao canvas").clicked() {
                                 web.open = false;
-                            } else if web.base != "" {
-                                if web.is_new() {
-                                    web.preview(&state, layer(&state, &selected));
-                                } else {
-                                    web.open = true;
-                                }
                             }
-                        }
-                        ui.separator();
-                        egui::ScrollArea::horizontal().show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                for p in projects {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(text(&p["name"]))
-                                                .fill(
-                                                    if p["id"] == *project
-                                                        && !web.open
-                                                        && !dashboard
-                                                    {
-                                                        C::from_rgb(213, 235, 224)
-                                                    } else {
-                                                        C::TRANSPARENT
-                                                    },
-                                                )
-                                                .corner_radius(15)
-                                                .min_size(egui::vec2(94., 26.)),
-                                        )
-                                        .clicked()
-                                    {
-                                        web.open = false;
-                                        action = Some(json!({"project":p["id"]}));
-                                        dashboard = false;
-                                    }
-                                }
-                            });
+                            ui.label(T::new(name).strong());
+                            ui.separator();
+                            ui.weak("Navegador");
                         });
                     });
-                });
-            if web.open {
                 web.show(ctx, &state, layer(&state, &selected), &mut action);
                 return;
             }
-            if dashboard {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.heading("Projetos");
-                    for p in projects {
-                        if ui.button(text(&p["name"])).clicked() {
-                            action = Some(json!({"project":p["id"]}));
-                            dashboard = false;
-                        }
-                    }
-                });
-                return;
-            }
             k.chat(ctx, &state, &selected, &mut action);
-            let narrow = ctx.screen_rect().width() < 850.;
+            let narrow = ctx.screen_rect().width() < 880.;
             egui::SidePanel::left("layers")
-                .frame(egui::Frame::new().fill(CLOUD).inner_margin(12))
-                .default_width(if narrow { 163. } else { 241. })
-                .width_range(150.0..=360.)
+                .frame(egui::Frame::new().fill(CLOUD).inner_margin(9))
+                .default_width(if narrow { 170. } else { 210. })
+                .width_range(155.0..=340.)
                 .show(ctx, |ui| {
-                    ui.add_space(7.);
+                    ui.spacing_mut().item_spacing.y = 1.;
                     ui.horizontal(|ui| {
-                        ui.label(T::new(name).strong());
+                        let (r, _) =
+                            ui.allocate_exact_size(egui::vec2(28., 32.), egui::Sense::hover());
+                        mark(ui, r.center());
+                        ui.label(T::new("Imhotep").size(15.).strong());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.weak(&status);
+                            if icon(ui, 7, tab == 1, "Componentes").clicked() {
+                                tab = if tab == 1 { 0 } else { 1 };
+                            }
+                            if icon(ui, 8, tab == 2, "Tokens de design").clicked() {
+                                tab = if tab == 2 { 0 } else { 2 };
+                            }
                         });
                     });
-                    ui.add_space(6.);
-                    ui.separator();
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 3.;
-                        ui.spacing_mut().button_padding.x = 4.;
-                        let w = (ui.available_width() - 8.) / 3.;
-                        for (i, title) in ["Design", "Componentes", "Tema"].iter().enumerate() {
-                            if ui
-                                .add(
-                                    egui::Button::new(*title)
-                                        .min_size(egui::vec2(
-                                            if i == 1 { w * 1.36 } else { w * 0.80 },
-                                            24.,
-                                        ))
-                                        .fill(if tab == i {
-                                            C::from_rgb(206, 233, 221)
-                                        } else {
-                                            C::from_rgb(240, 239, 234)
-                                        }),
-                                )
-                                .clicked()
-                            {
-                                tab = i;
-                            }
-                        }
-                    });
-                    ui.add_space(6.);
                     let h = ui.available_height();
                     egui::ScrollArea::vertical()
-                        .max_height((h - 96.).max(50.))
+                        .max_height((h - 74.).max(45.))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            if tab != 0 && ui.button("‹  Documentos e camadas").clicked() {
+                                tab = 0;
+                            }
                             if tab == 2 {
                                 section(ui, "Tokens");
                                 for tok in list(&state["tokens"]) {
@@ -342,14 +265,32 @@ async fn main() {
                                 return;
                             }
                             if tab == 0 {
+                                section(ui, "Documentos");
+                                for p in projects {
+                                    if row(
+                                        ui,
+                                        text(&p["name"]),
+                                        0,
+                                        0,
+                                        if p["id"] == *project { 1 } else { 0 },
+                                        None,
+                                    )
+                                    .0
+                                    {
+                                        action = Some(json!({"project":p["id"]}));
+                                    }
+                                }
                                 section(ui, "Páginas");
                                 for p in list(&state["pages"]) {
-                                    if ui
-                                        .selectable_label(
-                                            p["id"] == page,
-                                            format!("  □   {}", text(&p["name"])),
-                                        )
-                                        .clicked()
+                                    if row(
+                                        ui,
+                                        text(&p["name"]),
+                                        1,
+                                        0,
+                                        if p["id"] == page { 2 } else { 0 },
+                                        None,
+                                    )
+                                    .0
                                     {
                                         page = p["id"].clone();
                                         selected = layers
@@ -361,7 +302,8 @@ async fn main() {
                                     }
                                 }
                                 ui.separator();
-                                section(ui, "Camadas");
+
+                                ui.add_space(5.);
                             } else {
                                 section(ui, "Componentes");
                             }
@@ -386,120 +328,83 @@ async fn main() {
                                     && layers
                                         .get(idx + 1)
                                         .is_some_and(|l| num(l, "depth") > depth as f32);
-                                ui.push_id(id, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(depth.min(8) as f32 * 11.);
-                                        if group {
-                                            let closed = collapsed.contains(id);
-                                            let (rect, toggle) = ui.allocate_exact_size(
-                                                egui::vec2(15., 21.),
-                                                egui::Sense::click(),
-                                            );
-                                            let c = rect.center();
-                                            let points = if closed {
-                                                [(-2., -4.), (2., 0.), (-2., 4.)]
-                                            } else {
-                                                [(-4., -2.), (0., 2.), (4., -2.)]
-                                            };
-                                            ui.painter().add(egui::Shape::line(
-                                                points
-                                                    .into_iter()
-                                                    .map(|(x, y)| c + egui::vec2(x, y))
-                                                    .collect(),
-                                                (1., C::from_gray(92)),
-                                            ));
-                                            if toggle.clicked() {
-                                                if closed {
-                                                    collapsed.remove(id);
-                                                } else {
-                                                    collapsed.insert(id.to_owned());
-                                                }
-                                            }
-                                            if collapsed.contains(id) {
-                                                hidden = depth;
-                                            }
-                                        } else {
-                                            ui.add_space(20.)
-                                        }
-                                        let icon = match text(&n["type"]) {
-                                            "text" => "T",
-                                            "frame" => "□",
-                                            _ => "○",
-                                        };
-                                        if ui
-                                            .add(
-                                                egui::Button::new(format!(
-                                                    "{}   {}",
-                                                    icon,
-                                                    text(&n["name"])
-                                                ))
-                                                .truncate()
-                                                .fill(if n["id"] == selected {
-                                                    C::from_rgb(205, 234, 221)
-                                                } else {
-                                                    C::TRANSPARENT
-                                                })
-                                                .frame(n["id"] == selected),
-                                            )
-                                            .on_hover_text(text(&n["name"]))
-                                            .clicked()
-                                        {
-                                            selected = n["id"].clone();
-                                            page = n["page"].clone();
-                                            focus = true;
-                                        }
-                                    });
-                                });
+
+                                let kind = if n["componentMain"] == true {
+                                    4
+                                } else if n["type"] == "text" {
+                                    3
+                                } else {
+                                    2
+                                };
+                                let (clicked, toggle) = row(
+                                    ui,
+                                    text(&n["name"]),
+                                    kind,
+                                    depth,
+                                    if n["id"] == selected { 3 } else { 0 },
+                                    group.then(|| collapsed.contains(id)),
+                                );
+                                if toggle && !collapsed.remove(id) {
+                                    collapsed.insert(id.to_string());
+                                }
+                                if group && collapsed.contains(id) {
+                                    hidden = depth;
+                                }
+                                if clicked {
+                                    selected = n["id"].clone();
+                                    page = n["page"].clone();
+                                    focus = true;
+                                }
                             }
                         });
-                    ui.add_space(12.);
+                    ui.add_space(6.);
                     k.card(ui, &state);
                 });
             let node = layer(&state, &selected);
             egui::SidePanel::right("props")
                 .frame(egui::Frame::new().fill(CLOUD).inner_margin(12))
-                .default_width(if narrow { 178. } else { 255. })
-                .width_range(168.0..=355.)
+                .default_width(if narrow { 185. } else { 232. })
+                .width_range(175.0..=330.)
                 .show(ctx, |ui| {
-                    ui.add_space(4.);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .button(format!("{} IA", list(&state["agents"]).len()))
-                            .on_hover_text("Agentes e atividade")
-                            .clicked()
-                        {
-                            activity = !activity;
-                        }
-                        if ui.button("−").clicked() {
-                            zoom = (zoom / 1.2).max(0.03)
-                        }
-                        if ui
-                            .button(format!("{:.0}%", zoom * 100.))
-                            .on_hover_text("Ajustar telas")
-                            .clicked()
-                        {
-                            fit = true;
-                        }
-                        if ui.button("+").clicked() {
-                            zoom = (zoom * 1.2).min(6.)
-                        }
-                        if ui
-                            .add_enabled(
-                                !node.is_null(),
-                                egui::Button::new(T::new("Exportar").color(C::WHITE))
-                                    .fill(JADE)
-                                    .corner_radius(14),
-                            )
-                            .on_hover_text("Exportar a tela inteira")
-                            .clicked()
-                        {
-                            action =
-                                Some(json!({"export":true,"project":project,"frame":node["root"]}));
-                            note = "Exportando…".into();
-                        }
+                    ui.horizontal(|ui| {
+                        pill(ui, |ui| {
+                            if icon(ui, 5, false, "Reproduzir protótipo").clicked()
+                                && !node.is_null()
+                            {
+                                web.preview(&state, node);
+                            }
+                            if icon(ui, 6, false, "Navegador").clicked() && !web.base.is_empty() {
+                                if web.is_new() {
+                                    web.preview(&state, node);
+                                } else {
+                                    web.open = true;
+                                }
+                            }
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icon(ui, 9, false, "Exportar código e PNG").clicked()
+                                && !node.is_null()
+                            {
+                                action = Some(
+                                    json!({"export":true,"project":project,"frame":node["root"]}),
+                                );
+                                note = "Exportando…".into();
+                            }
+                            if let Some(t) = k.poses.get("idle") {
+                                if ui
+                                    .add(
+                                        egui::ImageButton::new((t.id(), egui::Vec2::splat(26.)))
+                                            .frame(false),
+                                    )
+                                    .on_hover_text("Kendrick")
+                                    .clicked()
+                                {
+                                    k.open = true;
+                                }
+                            }
+                        });
                     });
-                    ui.add_space(4.);
-                    ui.separator();
+                    ui.add_space(6.);
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         if !note.is_empty() {
                             ui.label(&note);
@@ -510,6 +415,7 @@ async fn main() {
                             return;
                         }
                         inspector(ui, node);
+                        selection_palette(ui, layers, node);
                         for a in list(&state["agents"]) {
                             ui.separator();
                             ui.label(text(&a["agentId"]));
@@ -517,51 +423,73 @@ async fn main() {
                         }
                     });
                 });
-            egui::SidePanel::left("tools")
-                .frame(
-                    egui::Frame::new()
-                        .fill(C::from_rgb(232, 235, 227))
-                        .inner_margin(6),
-                )
-                .exact_width(40.)
-                .resizable(false)
+
+            egui::TopBottomPanel::top("tools")
+                .frame(egui::Frame::NONE.fill(CANVAS).inner_margin(10))
+                .show_separator_line(false)
                 .show(ctx, |ui| {
-                    ui.add_space(14.);
-                    for (i, title) in [
-                        "Selecionar",
-                        "Mover canvas",
-                        "Ajustar telas",
-                        "Centralizar seleção",
-                        "Atividade",
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        if i == 2 {
-                            ui.separator();
-                        }
-                        let (rect, r) =
-                            ui.allocate_exact_size(egui::vec2(28., 30.), egui::Sense::click());
-                        if r.hovered() || i == usize::from(hand) || (i == 4 && activity) {
-                            ui.painter().rect_filled(rect, 12., C::WHITE);
-                        }
-                        tool(ui, rect.center(), i);
-                        if r.on_hover_text(*title).clicked() {
-                            match i {
-                                0 => hand = false,
-                                1 => hand = true,
-                                2 => fit = true,
-                                3 => focus = true,
-                                _ => activity = !activity,
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.;
+                        pill(ui, |ui| {
+                            if icon(ui, 0, !hand, "Selecionar").clicked() {
+                                hand = false;
                             }
-                        }
-                    }
+                            if icon(ui, 1, hand, "Mover canvas").clicked() {
+                                hand = true;
+                            }
+                        });
+                        pill(ui, |ui| {
+                            if icon(ui, 2, false, "Ajustar telas").clicked() {
+                                fit = true;
+                            }
+                            if icon(ui, 3, false, "Centralizar seleção").clicked() {
+                                focus = true;
+                            }
+                            if icon(ui, 10, grid, "Grade").clicked() {
+                                grid = !grid;
+                            }
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            pill(ui, |ui| {
+                                if icon(ui, 12, false, "Ampliar").clicked() {
+                                    zoom = (zoom * 1.2).min(6.);
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(format!("{:.0}%", zoom * 100.))
+                                            .frame(false),
+                                    )
+                                    .on_hover_text("Ajustar")
+                                    .clicked()
+                                {
+                                    fit = true;
+                                }
+                                if icon(ui, 11, false, "Reduzir").clicked() {
+                                    zoom = (zoom / 1.2).max(0.03);
+                                }
+                            });
+                            if ui.available_width() > 80. {
+                                pill(ui, |ui| {
+                                    if icon(ui, 4, activity, "Atividade dos agentes").clicked() {
+                                        activity = !activity;
+                                    }
+                                    ui.weak(&status);
+                                });
+                            }
+                        });
+                    });
                 });
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(C::from_rgb(232, 235, 227)))
+                .frame(egui::Frame::NONE.fill(CANVAS))
                 .show(ctx, |ui| {
                     let (area, r) =
                         ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+                    if area.size() != last_area {
+                        if last_area != egui::Vec2::ZERO {
+                            fit = true;
+                        }
+                        last_area = area.size();
+                    }
                     let roots: Vec<_> = layers
                         .iter()
                         .filter(|l| l["page"] == page && l["depth"] == 0)
@@ -617,16 +545,18 @@ async fn main() {
                         )
                     };
                     let painter = ui.painter_at(area);
-                    let step = 22.;
-                    let x0 = area.left() + (-center.x * zoom).rem_euclid(step);
-                    let y0 = area.top() + (-center.y * zoom).rem_euclid(step);
-                    for x in 0..=(area.width() / step) as i32 {
-                        for y in 0..=(area.height() / step) as i32 {
-                            painter.circle_filled(
-                                egui::pos2(x0 + x as f32 * step, y0 + y as f32 * step),
-                                0.85,
-                                C::from_rgb(199, 206, 195),
-                            );
+                    if grid {
+                        let step = 22.;
+                        let x0 = area.left() + (-center.x * zoom).rem_euclid(step);
+                        let y0 = area.top() + (-center.y * zoom).rem_euclid(step);
+                        for x in 0..=(area.width() / step) as i32 {
+                            for y in 0..=(area.height() / step) as i32 {
+                                painter.circle_filled(
+                                    egui::pos2(x0 + x as f32 * step, y0 + y as f32 * step),
+                                    0.85,
+                                    C::from_rgb(199, 206, 195),
+                                );
+                            }
                         }
                     }
                     for n in roots {
@@ -648,7 +578,7 @@ async fn main() {
                                 C::from_rgb(48, 112, 210),
                             );
                         }
-                        let col = if active { JADE } else { C::from_gray(105) };
+                        let col = if active { ACCENT } else { C::from_gray(105) };
                         painter.text(
                             rect.left_top() - egui::vec2(0., 6.),
                             egui::Align2::LEFT_BOTTOM,
@@ -660,7 +590,7 @@ async fn main() {
                             painter.rect_filled(
                                 rect.translate(egui::vec2(0., 4.)).expand(i as f32),
                                 14.,
-                                C::from_black_alpha(3),
+                                C::from_black_alpha(2),
                             );
                         }
                         painter.rect_filled(rect, 12., C::WHITE);
@@ -674,9 +604,21 @@ async fn main() {
                         painter.rect_stroke(
                             screen(node),
                             if node["depth"] == 0 { 12. } else { 4. },
-                            (1., JADE),
+                            (1., ACCENT),
                             egui::StrokeKind::Outside,
                         );
+
+                        if node["depth"] == 0 {
+                            let r = screen(node);
+                            for pt in [
+                                r.left_top(),
+                                r.left_bottom(),
+                                r.right_top(),
+                                r.right_bottom(),
+                            ] {
+                                painter.circle(pt, 3.5, C::WHITE, (1., ACCENT));
+                            }
+                        }
                     }
                     if r.clicked() && !hand {
                         if let Some(pos) = r.interact_pointer_pos() {
@@ -754,7 +696,7 @@ fn value(v: &Value) -> String {
 }
 fn section(ui: &mut egui::Ui, s: &str) {
     ui.add_space(6.);
-    ui.label(T::new(s).strong());
+    ui.label(T::new(s).size(12.).strong());
     ui.add_space(4.);
 }
 fn swatch(ui: &mut egui::Ui, s: &str) {
@@ -770,8 +712,8 @@ fn fields(ui: &mut egui::Ui, items: &[(&str, String)]) {
     ui.horizontal(|ui| {
         for (label, v) in items {
             egui::Frame::new()
-                .fill(C::from_rgb(239, 239, 233))
-                .corner_radius(10.)
+                .fill(FIELD)
+                .corner_radius(7.)
                 .inner_margin(7)
                 .show(ui, |ui| {
                     ui.set_width((w - 14.).max(20.));
@@ -783,67 +725,75 @@ fn fields(ui: &mut egui::Ui, items: &[(&str, String)]) {
         }
     });
 }
+
 fn inspector(ui: &mut egui::Ui, n: &Value) {
-    ui.add_space(10.);
-    ui.label(T::new(text(&n["name"])).size(18.).strong());
-    ui.add_space(6.);
-    ui.separator();
-    section(ui, "Layout");
     let f = |k| format!("{:.0}", num(n, k));
-    fields(ui, &[("X", f("x")), ("Y", f("y")), ("°", f("rotation"))]);
+    ui.label(T::new(text(&n["name"])).size(14.).strong());
+    ui.add_space(6.);
+    fields(ui, &[("X", f("x")), ("Y", f("y"))]);
+    fields(ui, &[("Rotação", format!("{}°", f("rotation")))]);
+    section(ui, "Layout");
     fields(ui, &[("W", f("width")), ("H", f("height"))]);
-    section(ui, "Flex");
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(egui::vec2(76., 74.), egui::Sense::hover());
-        ui.painter().rect_filled(r, 6., C::from_rgb(239, 239, 233));
-        for i in 0..3 {
-            for j in 0..3 {
-                ui.painter().circle_filled(
-                    r.min + egui::vec2(14. + 24. * i as f32, 13. + 24. * j as f32),
-                    if i + j == 0 { 2.6 } else { 1.3 },
-                    C::from_gray(172),
+    switch(ui, n["clip"] == true, "Recortar conteúdo");
+    if n["type"] == "frame" {
+        section(ui, "Pilha");
+        let mode = text(&n["layout"]);
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 10.) / 3.;
+            for (key, label) in [
+                ("horizontal", "Linha"),
+                ("vertical", "Coluna"),
+                ("", "Livre"),
+            ] {
+                let active = mode == key || (mode == "none" && key == "");
+                let (r, _) = ui.allocate_exact_size(egui::vec2(w, 24.), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(r, 7., if active { ACCENT } else { FIELD });
+                ui.painter().text(
+                    r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::proportional(11.),
+                    if active { C::WHITE } else { INK },
                 );
             }
-        }
-        ui.vertical(|ui| {
-            ui.label(match text(&n["layout"]) {
-                "vertical" => "Vertical",
-                "horizontal" => "Horizontal",
-                _ => "Livre",
-            });
-            ui.weak(format!("Intervalo   {}", f("gap")));
-            ui.weak(format!("Margem   {}", f("padding")));
         });
-    });
-    ui.add_enabled(
-        false,
-        egui::Checkbox::new(&mut (n["clip"] == true), "Recortar conteúdo"),
-    );
-    ui.separator();
-    section(ui, "Raio");
-    fields(ui, &[("R", f("radius"))]);
-    ui.separator();
-    section(ui, "Mesclagem");
+        fields(ui, &[("Espaço", f("gap")), ("Margem", f("padding"))]);
+    }
+    if n["type"] == "text" {
+        section(ui, "Tipografia");
+        fields(
+            ui,
+            &[("", text(&n["fontFamily"]).into()), ("px", f("fontSize"))],
+        );
+    }
+    section(ui, "Estilo");
     fields(
         ui,
         &[
+            ("", "Normal".into()),
             (
-                "α",
+                "Opac.",
                 format!("{:.0}%", 100. * n["opacity"].as_f64().unwrap_or(1.)),
             ),
-            ("", "Normal".into()),
         ],
     );
-    ui.separator();
-    section(ui, "Preenchimento");
-    ui.horizontal(|ui| {
-        swatch(ui, text(&n["fill"]));
-        ui.label(text(&n["fill"]));
-    });
-    if n["type"] == "text" {
-        ui.separator();
-        section(ui, "Tipografia");
-        ui.label(format!("{}   {} px", text(&n["fontFamily"]), f("fontSize")));
+    section(ui, "Cantos");
+    fields(ui, &[("Raio", f("radius"))]);
+    for (label, key) in [("Preenchimento", "fill"), ("Borda", "stroke")] {
+        section(ui, label);
+        let v = text(&n[key]);
+        if v.is_empty() || v == "none" {
+            ui.weak("Nenhuma");
+        } else {
+            ui.horizontal(|ui| {
+                swatch(ui, v);
+                ui.monospace(v);
+                if ui.small_button("Copiar").clicked() {
+                    ui.ctx().copy_text(v.into());
+                }
+            });
+        }
     }
 }
 fn tool(ui: &egui::Ui, p: egui::Pos2, i: usize) {
@@ -891,6 +841,45 @@ fn tool(ui: &egui::Ui, p: egui::Pos2, i: usize) {
             pen.circle_stroke(p, 6., stroke);
             path(&[(-9, 0), (9, 0)]);
             path(&[(0, -9), (0, 9)]);
+        }
+        5 => path(&[(-5, -7), (7, 0), (-5, 7), (-5, -7)]),
+        6 => {
+            pen.circle_stroke(p, 8., stroke);
+            path(&[(-8, 0), (8, 0)]);
+            for x in [-1, 1] {
+                path(&[(0, -8), (3 * x, -4), (3 * x, 4), (0, 8)])
+            }
+        }
+        7 => {
+            path(&[(0, -8), (7, -4), (7, 4), (0, 8), (-7, 4), (-7, -4), (0, -8)]);
+            path(&[(-7, -4), (0, 0), (7, -4)]);
+            path(&[(0, 0), (0, 8)]);
+        }
+        8 => {
+            for (x, y, c) in [
+                (-3., -3., ACCENT),
+                (3., -3., C::from_rgb(245, 133, 53)),
+                (0., 3., C::from_rgb(232, 79, 173)),
+            ] {
+                pen.circle_filled(p + egui::vec2(x, y), 4.5, c);
+            }
+        }
+        9 => {
+            path(&[(-3, -2), (-7, -2), (-7, 7), (7, 7), (7, -2), (3, -2)]);
+            path(&[(0, 2), (0, -9)]);
+            path(&[(-4, -5), (0, -9), (4, -5)]);
+        }
+        10 => {
+            path(&[(-7, -7), (7, -7), (7, 7), (-7, 7), (-7, -7)]);
+            for x in [-2, 2] {
+                path(&[(x, -7), (x, 7)]);
+                path(&[(-7, x), (7, x)]);
+            }
+        }
+        11 => path(&[(-5, 0), (5, 0)]),
+        12 => {
+            path(&[(-5, 0), (5, 0)]);
+            path(&[(0, -5), (0, 5)]);
         }
         _ => {
             path(&[(-7, -4), (-3, 0), (-7, 4)]);

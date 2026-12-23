@@ -11,9 +11,11 @@ Extraia o pacote inteiro e mantenha a pasta engine ao lado do executável. A jan
 
 ## Navegar no canvas
 
-Escolha um projeto no topo. Na aba Design, use as setas para recolher grupos e selecione uma camada para centralizá-la. As abas Componentes e Tema mostram a biblioteca e os tokens do projeto. O inspetor à direita exibe propriedades em modo de leitura. Exportar utiliza a tela raiz da camada selecionada.
+Escolha o documento e a página na barra esquerda. Recolha grupos pelas setas e clique numa camada para centralizá-la. Os ícones de cubo e de cores no alto da barra abrem a biblioteca de componentes e os tokens. O inspetor à direita exibe propriedades em modo de leitura. Clique numa amostra em Cores da seleção para copiar o código da cor, inclusive de camadas internas.
 
-Arraste para mover o canvas e use a roda para ampliar em torno do cursor. Clique na porcentagem para ajustar as telas. A barra vertical reúne seleção, mão, ajuste, centralização e histórico. Clique no último ícone para abrir a janela móvel de atividade.
+Arraste para mover o canvas e use a roda para ampliar em torno do cursor. Os controles sobre o canvas permitem selecionar, mover, ajustar as telas, centralizar, mostrar a grade, consultar a atividade e alterar o zoom. Clique na porcentagem para ajustar as telas.
+
+No topo do inspetor, o triângulo abre o protótipo, o globo acessa o navegador, o mascote abre o Kendrick e a seta exporta a tela raiz da seleção.
 
 ## Kendrick
 
@@ -21,7 +23,7 @@ Clique no cartão do Kendrick no canto inferior esquerdo. O Imhotep detecta no P
 
 ## Navegador
 
-Abra a aba Navegador para ver o protótipo da tela selecionada ou digite um endereço HTTP ou HTTPS. A aba controla uma sessão temporária de Chromium pelo Playwright, com imagem e eventos de entrada na janela Rust. Instale Chromium ou Chrome no Linux ou use o Edge ou Chrome no Windows. Para outra localização, defina CHROMIUM_PATH com o caminho do executável. A sessão usa o sandbox do navegador e não compartilha o perfil pessoal.
+Clique no globo para ver o protótipo da tela selecionada ou digite um endereço HTTP ou HTTPS. A aba controla uma sessão temporária de Chromium pelo Playwright, com imagem e eventos de entrada na janela Rust. Instale Chromium ou Chrome no Linux ou use o Edge ou Chrome no Windows. Para outra localização, defina CHROMIUM_PATH com o caminho do executável. A sessão usa o sandbox do navegador e não compartilha o perfil pessoal.
 
 Voltar ao projeto mantém a sessão. Fechar encerra o navegador. A aba atende à consulta de páginas e protótipos, com cliques, rolagem, texto e histórico. A atualização por capturas tem latência. Vídeo fluido, áudio, downloads, pop-ups, extensões e gestos complexos não fazem parte desta versão.
 

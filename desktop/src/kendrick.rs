@@ -29,34 +29,34 @@ impl Kendrick {
     }
     pub fn card(&mut self, ui: &mut egui::Ui, state: &Value) {
         let (r, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 82.), egui::Sense::click());
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 62.), egui::Sense::click());
         let painter = ui.painter_at(r);
         painter.rect_filled(
             r,
-            21.,
+            14.,
             if response.hovered() {
-                C::from_rgb(251, 194, 155)
+                C::from_rgb(225, 225, 255)
             } else {
-                C::from_rgb(253, 218, 189)
+                C::from_rgb(242, 242, 252)
             },
         );
         let pose = self.pose(state);
         let t = ui.input(|i| i.time) as f32;
         if let Some(tex) = self.poses.get(if t < 2. { "greeting" } else { pose }) {
-            let c = r.left_center() + egui::vec2(39., (t * 2.1).sin() * 2.);
+            let c = r.left_center() + egui::vec2(29., (t * 2.1).sin() * 2.);
             painter.image(
                 tex.id(),
-                egui::Rect::from_center_size(c, egui::Vec2::splat(65.)),
+                egui::Rect::from_center_size(c, egui::Vec2::splat(45.)),
                 egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                 C::WHITE,
             );
         }
-        let start = r.left_center() + egui::vec2(76., -10.);
+        let start = r.left_center() + egui::vec2(58., -9.);
         painter.text(
             start,
             egui::Align2::LEFT_CENTER,
             "Kendrick",
-            egui::FontId::proportional(18.),
+            egui::FontId::proportional(14.),
             INK,
         );
         let msg = match pose {
@@ -67,11 +67,11 @@ impl Kendrick {
             _ => "Conversar",
         };
         painter.text(
-            start + egui::vec2(0., 23.),
+            start + egui::vec2(0., 19.),
             egui::Align2::LEFT_CENTER,
             msg,
             egui::FontId::proportional(13.),
-            C::from_rgb(108, 67, 43),
+            ACCENT,
         );
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
