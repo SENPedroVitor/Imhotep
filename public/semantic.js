@@ -74,6 +74,10 @@ export function semanticStyle(n, parent) {
     style.lineHeight = "1.4";
     style.whiteSpace = "pre-wrap";
     style.overflowWrap = "anywhere";
+    if (parent?.semanticTag === "button" && !n.text?.includes("\n")) {
+      style.whiteSpace = "nowrap";
+      style.overflowWrap = "normal";
+    }
     if (parent?.layout && parent.layout !== "none") {
       style.height = "auto";
       style.minHeight = n.height + "px";

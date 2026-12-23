@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { access, mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { constants } from "node:fs";
-import { join } from "node:path";
+import { join, delimiter } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { assert, applyOperations } from "../core/document.js";
@@ -20,8 +20,12 @@ const schema = {
   additionalProperties: false,
 };
 async function executable(name) {
-  for (const folder of (process.env.PATH || "").split(":")) {
-    const file = join(folder, name);
+  for (const folder of (process.env.PATH || "").split(delimiter)) {
+    if (!folder) continue;
+    const file = join(
+      folder,
+      process.platform === "win32" ? name + ".exe" : name,
+    );
     try {
       await access(file, constants.X_OK);
       return file;

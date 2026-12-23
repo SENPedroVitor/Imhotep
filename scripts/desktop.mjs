@@ -1,3 +1,6 @@
+import { BrowserTab } from "./browser.mjs";
+const browser = new BrowserTab();
+let webQueue = Promise.resolve();
 import { startServer } from "../src/server/index.js";
 import { seed } from "./seed.mjs";
 import { layoutDocument } from "../public/renderer.js";
@@ -26,6 +29,7 @@ let app,
   busy = false;
 const input = createInterface({ input: process.stdin });
 input.on("close", async () => {
+  await browser.close();
   await app?.close();
   process.exit(0);
 });
@@ -38,16 +42,27 @@ async function refresh() {
     if (!project) throw new Error("Nenhum projeto disponível");
     const path = "/api/projects/" + project.id;
     const agents = (await get(path + "/agents")).agents;
+    const [session] = await get(path + "/sessions");
+    const summary = session
+      ? {
+          id: session.id,
+          status: session.status,
+          prompt: session.prompt,
+          message: session.message,
+          error: session.error,
+          operations: session.operations,
+        }
+      : null;
     const stamp = JSON.stringify([
       projects,
       project.id,
-
+      summary,
       agents.map(({ updatedAt, ...agent }) => agent),
     ]);
     if (last === stamp) return;
     const key = project.id + ":" + project.revision;
     if (key === rendered) {
-      send({ presence: true, agents, projects });
+      send({ presence: true, agents, projects, session: summary });
       last = stamp;
       return;
     }
@@ -111,6 +126,7 @@ async function refresh() {
     for (const root of roots) visit(root, root, 0, 0, 0);
     const history = await get(path + "/history");
     const packet = {
+      session: summary,
       projects,
       project: project.id,
       revision,
@@ -197,9 +213,61 @@ try {
     join(home, "imhotep-mcp.json"),
     JSON.stringify(config, null, 2),
   );
+  send({ providers: await get("/api/agents/providers"), base: url });
+  for (const pose of [
+    "idle",
+    "working",
+    "thinking",
+    "success",
+    "attention",
+    "listening",
+    "greeting",
+    "offline",
+  ]) {
+    const png = await sharp("public/kendrick/" + pose + ".svg", {
+      density: 180,
+    })
+      .resize(200, 200)
+      .png()
+      .toBuffer();
+    send({ pose, png: png.toString("base64") });
+  }
   input.on("line", async (line) => {
     try {
       const msg = JSON.parse(line);
+      if (msg.web) {
+        webQueue = webQueue
+          .then(async () => {
+            const result = await browser.handle(msg);
+            if (result) send(result);
+          })
+          .catch((e) => send({ web: true, error: e.message.split("\n")[0] }));
+        return;
+      }
+      if (msg.kendrick) {
+        const path =
+          "/api/projects/" + encodeURIComponent(msg.project) + "/sessions";
+        const command = msg.kendrick;
+        const suffix =
+          command === "ask"
+            ? ""
+            : "/" + encodeURIComponent(msg.id) + "/" + command;
+        const res = await fetch(url + path + suffix, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(msg.body || {}),
+        });
+        const result = await res.json();
+        send({
+          reply: true,
+          error: res.ok ? "" : result.error || "Falha na sessão",
+          project: msg.project,
+          session: res.ok ? result : null,
+        });
+        last = "";
+        await refresh();
+        return;
+      }
       if (msg.export) {
         const p = await get("/api/projects/" + encodeURIComponent(msg.project));
         const png = await sharp(

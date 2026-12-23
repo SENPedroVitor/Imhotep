@@ -7,6 +7,7 @@
       "dependencies": {
         "fontkit": "^2.0.4",
         "paper": "^0.12.18",
+        "playwright-core": "1.64.1",
         "prettier": "^3.9.10",
         "sharp": "^0.35.5",
       },

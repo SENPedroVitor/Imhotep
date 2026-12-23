@@ -15,6 +15,18 @@ Escolha um projeto no topo. Na aba Design, use as setas para recolher grupos e s
 
 Arraste para mover o canvas e use a roda para ampliar em torno do cursor. Clique na porcentagem para ajustar as telas. A barra vertical reúne seleção, mão, ajuste, centralização e histórico. Clique no último ícone para abrir a janela móvel de atividade.
 
+## Kendrick
+
+Clique no cartão do Kendrick no canto inferior esquerdo. O Imhotep detecta no PATH os executáveis Codex, Claude Code e OpenCode ao iniciar. No Windows, procura os executáveis .exe. Instale e autentique o cliente escolhido antes de abrir o aplicativo. Ao enviar um pedido, o provedor recebe o contexto do documento e da seleção. O painel mostra a última sessão e permite revisar as operações antes de aplicar ou cancelar uma proposta. A aparência do mascote acompanha a sessão.
+
+## Navegador
+
+Abra a aba Navegador para ver o protótipo da tela selecionada ou digite um endereço HTTP ou HTTPS. A aba controla uma sessão temporária de Chromium pelo Playwright, com imagem e eventos de entrada na janela Rust. Instale Chromium ou Chrome no Linux ou use o Edge ou Chrome no Windows. Para outra localização, defina CHROMIUM_PATH com o caminho do executável. A sessão usa o sandbox do navegador e não compartilha o perfil pessoal.
+
+Voltar ao projeto mantém a sessão. Fechar encerra o navegador. A aba atende à consulta de páginas e protótipos, com cliques, rolagem, texto e histórico. A atualização por capturas tem latência. Vídeo fluido, áudio, downloads, pop-ups, extensões e gestos complexos não fazem parte desta versão.
+
+Para testar a navegação em uma página local, execute `bun scripts/verify-native-browser.mjs` com um navegador compatível instalado.
+
 ## Compilar a partir do repositório
 
 Instale Rust estável e Bun 1.3.14. No Windows, use as ferramentas C++ do Visual Studio com Rust MSVC ou uma toolchain GNU compatível. Na raiz do código:

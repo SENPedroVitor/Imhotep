@@ -18,6 +18,7 @@ for (const entry of [
   "bun.lock",
   "examples/system.json",
   "scripts/desktop.mjs",
+  "scripts/browser.mjs",
   "scripts/seed.mjs",
 ]) {
   await cp(entry, join(engine, entry), { recursive: true });
@@ -41,5 +42,5 @@ if (!ext)
   for (const file of [exe, join(engine, "bun")]) await chmod(file, 0o755);
 await copyFile("desktop/README.md", join(dest, "LEIA-ME.md"));
 await copyFile("THIRD_PARTY_NOTICES.md", join(dest, "THIRD_PARTY_NOTICES.md"));
-await copyFile("desktop/BUN-LICENSE.md",join(dest,"BUN-LICENSE.md"));
+await copyFile("desktop/BUN-LICENSE.md", join(dest, "BUN-LICENSE.md"));
 console.log(dest);

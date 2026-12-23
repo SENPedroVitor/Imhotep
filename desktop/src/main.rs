@@ -1,4 +1,9 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod kendrick;
+mod web;
+const INK: C = C::from_rgb(38, 47, 46);
+const JADE: C = C::from_rgb(18, 115, 101);
+const CLOUD: C = C::from_rgb(250, 249, 245);
 use base64::Engine;
 use egui_macroquad::egui::{self, Color32 as C, RichText as T};
 use macroquad::prelude::*;
@@ -94,6 +99,8 @@ async fn main() {
     let mut dashboard = false;
     let mut initialized = false;
     let mut collapsed = std::collections::HashSet::new();
+    let mut web = web::Web::default();
+    let mut k = kendrick::Kendrick::default();
     loop {
         clear_background(WHITE);
         let mut action = None;
@@ -101,23 +108,62 @@ async fn main() {
             if !initialized {
                 let mut style = egui::Style::default();
                 style.visuals = egui::Visuals::light();
-                style.visuals.panel_fill = C::from_gray(243);
-                style.visuals.override_text_color = Some(C::from_gray(49));
-                style.visuals.widgets.inactive.weak_bg_fill = C::from_gray(251);
-                style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1., C::from_gray(225));
-                style.visuals.selection.bg_fill = C::from_rgb(213, 229, 251);
+                style.visuals.panel_fill = CLOUD;
+                style.visuals.window_fill = CLOUD;
+                style.visuals.window_corner_radius = 18.into();
+                style.visuals.window_stroke = egui::Stroke::new(1., C::from_gray(220));
+                for w in [
+                    &mut style.visuals.widgets.inactive,
+                    &mut style.visuals.widgets.hovered,
+                    &mut style.visuals.widgets.active,
+                    &mut style.visuals.widgets.noninteractive,
+                    &mut style.visuals.widgets.open,
+                ] {
+                    w.corner_radius = 11.into();
+                }
+                style.visuals.widgets.hovered.weak_bg_fill = C::from_rgb(219, 237, 228);
+                style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                style.visuals.widgets.noninteractive.bg_stroke =
+                    egui::Stroke::new(1., C::from_rgb(226, 226, 218));
+                style.visuals.widgets.active.weak_bg_fill = C::from_rgb(195, 227, 216);
+                style.visuals.selection.stroke = egui::Stroke::new(1., JADE);
+                style.spacing.window_margin = 14.into();
+                style.visuals.override_text_color = Some(INK);
+                style.visuals.widgets.inactive.weak_bg_fill = C::from_rgb(237, 237, 230);
+                style.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                style.visuals.selection.bg_fill = C::from_rgb(203, 233, 220);
                 style.spacing.button_padding = egui::vec2(8., 5.);
                 style.spacing.item_spacing = egui::vec2(5., 4.);
                 ctx.set_style(style);
                 initialized = true;
             }
             while let Ok((data, image)) = rx.try_recv() {
-                if let Some(id) = data["texture"].as_str() {
+                if let Some(pose) = data["pose"].as_str() {
+                    if let Some(img) = image {
+                        k.poses
+                            .insert(pose.into(), ctx.load_texture(pose, img, Default::default()));
+                    }
+                } else if data["web"] == true {
+                    web.receive(ctx, &data, image);
+                } else if data["providers"].is_array() {
+                    k.providers = data["providers"].clone();
+                    web.base = text(&data["base"]).into();
+                } else if data["reply"] == true {
+                    k.pending = false;
+                    if data["project"] == state["project"] {
+                        k.error = text(&data["error"]).into();
+                        if data["session"].is_object() {
+                            state["session"] = data["session"].clone();
+                            k.prompt.clear();
+                        }
+                    }
+                } else if let Some(id) = data["texture"].as_str() {
                     if let Some(img) = image {
                         pending
                             .insert(id.to_owned(), ctx.load_texture(id, img, Default::default()));
                     }
                 } else if data["presence"] == true {
+                    state["session"] = data["session"].clone();
                     state["agents"] = data["agents"].clone();
                     state["projects"] = data["projects"].clone();
                 } else if let Some(msg) = data["error"].as_str().or(data["message"].as_str()) {
@@ -126,6 +172,11 @@ async fn main() {
                     if state["project"] != data["project"]
                         || !list(&data["layers"]).iter().any(|l| l["id"] == selected)
                     {
+                        if state["project"] != data["project"] {
+                            k.prompt.clear();
+                            k.error.clear();
+                            k.open = false;
+                        }
                         selected = data["frame"].clone();
                         page = layer(&data, &selected)["page"].clone();
                         fit = true;
@@ -146,13 +197,41 @@ async fn main() {
                 .unwrap_or("Imhotep");
             let layers = list(&state["layers"]);
             egui::TopBottomPanel::top("tabs")
-                .exact_height(39.)
+                .exact_height(55.)
                 .show(ctx, |ui| {
                     ui.horizontal_centered(|ui| {
                         ui.add_space(7.);
-                        ui.label(T::new("Imhotep").strong());
+                        let (logo, _) =
+                            ui.allocate_exact_size(egui::vec2(32., 32.), egui::Sense::hover());
+                        ui.painter().circle_filled(logo.center(), 16., JADE);
+                        for i in 0..3 {
+                            let offset = (i as f32 - 1.) * 5.;
+                            ui.painter().rect_filled(
+                                egui::Rect::from_center_size(
+                                    logo.center() + egui::vec2(0., offset),
+                                    egui::vec2(8. + 5. * i as f32, 3.),
+                                ),
+                                1.5,
+                                CLOUD,
+                            );
+                        }
+                        ui.label(T::new("Imhotep").size(19.).strong().color(INK));
+                        ui.add_space(14.);
                         if ui.selectable_label(dashboard, "Projetos").clicked() {
                             dashboard = !dashboard;
+                            web.open = false;
+                        }
+                        if ui.selectable_label(web.open, "Navegador").clicked() {
+                            dashboard = false;
+                            if web.open {
+                                web.open = false;
+                            } else if web.base != "" {
+                                if web.is_new() {
+                                    web.preview(&state, layer(&state, &selected));
+                                } else {
+                                    web.open = true;
+                                }
+                            }
                         }
                         ui.separator();
                         egui::ScrollArea::horizontal().show(ui, |ui| {
@@ -161,11 +240,22 @@ async fn main() {
                                     if ui
                                         .add(
                                             egui::Button::new(text(&p["name"]))
-                                                .frame(p["id"] == *project)
+                                                .fill(
+                                                    if p["id"] == *project
+                                                        && !web.open
+                                                        && !dashboard
+                                                    {
+                                                        C::from_rgb(213, 235, 224)
+                                                    } else {
+                                                        C::TRANSPARENT
+                                                    },
+                                                )
+                                                .corner_radius(15)
                                                 .min_size(egui::vec2(94., 26.)),
                                         )
                                         .clicked()
                                     {
+                                        web.open = false;
                                         action = Some(json!({"project":p["id"]}));
                                         dashboard = false;
                                     }
@@ -174,6 +264,10 @@ async fn main() {
                         });
                     });
                 });
+            if web.open {
+                web.show(ctx, &state, layer(&state, &selected), &mut action);
+                return;
+            }
             if dashboard {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.heading("Projetos");
@@ -186,8 +280,10 @@ async fn main() {
                 });
                 return;
             }
+            k.chat(ctx, &state, &selected, &mut action);
             let narrow = ctx.screen_rect().width() < 850.;
             egui::SidePanel::left("layers")
+                .frame(egui::Frame::new().fill(CLOUD).inner_margin(12))
                 .default_width(if narrow { 163. } else { 241. })
                 .width_range(150.0..=360.)
                 .show(ctx, |ui| {
@@ -201,20 +297,21 @@ async fn main() {
                     ui.add_space(6.);
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 1.;
-                        let w = (ui.available_width() - 2.) / 3.;
+                        ui.spacing_mut().item_spacing.x = 3.;
+                        ui.spacing_mut().button_padding.x = 4.;
+                        let w = (ui.available_width() - 8.) / 3.;
                         for (i, title) in ["Design", "Componentes", "Tema"].iter().enumerate() {
                             if ui
                                 .add(
                                     egui::Button::new(*title)
                                         .min_size(egui::vec2(
-                                            if i == 1 { w * 1.25 } else { w * 0.86 },
+                                            if i == 1 { w * 1.36 } else { w * 0.80 },
                                             24.,
                                         ))
                                         .fill(if tab == i {
-                                            C::WHITE
+                                            C::from_rgb(206, 233, 221)
                                         } else {
-                                            C::from_gray(230)
+                                            C::from_rgb(240, 239, 234)
                                         }),
                                 )
                                 .clicked()
@@ -224,7 +321,9 @@ async fn main() {
                         }
                     });
                     ui.add_space(6.);
+                    let h = ui.available_height();
                     egui::ScrollArea::vertical()
+                        .max_height((h - 96.).max(50.))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             if tab == 2 {
@@ -335,7 +434,11 @@ async fn main() {
                                                     text(&n["name"])
                                                 ))
                                                 .truncate()
-                                                .selected(n["id"] == selected)
+                                                .fill(if n["id"] == selected {
+                                                    C::from_rgb(205, 234, 221)
+                                                } else {
+                                                    C::TRANSPARENT
+                                                })
                                                 .frame(n["id"] == selected),
                                             )
                                             .on_hover_text(text(&n["name"]))
@@ -349,10 +452,13 @@ async fn main() {
                                 });
                             }
                         });
+                    ui.add_space(12.);
+                    k.card(ui, &state);
                 });
             let node = layer(&state, &selected);
             egui::SidePanel::right("props")
-                .default_width(if narrow { 178. } else { 242. })
+                .frame(egui::Frame::new().fill(CLOUD).inner_margin(12))
+                .default_width(if narrow { 178. } else { 255. })
                 .width_range(168.0..=355.)
                 .show(ctx, |ui| {
                     ui.add_space(4.);
@@ -378,7 +484,12 @@ async fn main() {
                             zoom = (zoom * 1.2).min(6.)
                         }
                         if ui
-                            .add_enabled(!node.is_null(), egui::Button::new("Exportar"))
+                            .add_enabled(
+                                !node.is_null(),
+                                egui::Button::new(T::new("Exportar").color(C::WHITE))
+                                    .fill(JADE)
+                                    .corner_radius(14),
+                            )
                             .on_hover_text("Exportar a tela inteira")
                             .clicked()
                         {
@@ -407,10 +518,15 @@ async fn main() {
                     });
                 });
             egui::SidePanel::left("tools")
+                .frame(
+                    egui::Frame::new()
+                        .fill(C::from_rgb(232, 235, 227))
+                        .inner_margin(6),
+                )
                 .exact_width(40.)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.add_space(3.);
+                    ui.add_space(14.);
                     for (i, title) in [
                         "Selecionar",
                         "Mover canvas",
@@ -427,7 +543,7 @@ async fn main() {
                         let (rect, r) =
                             ui.allocate_exact_size(egui::vec2(28., 30.), egui::Sense::click());
                         if r.hovered() || i == usize::from(hand) || (i == 4 && activity) {
-                            ui.painter().rect_filled(rect, 5., C::WHITE);
+                            ui.painter().rect_filled(rect, 12., C::WHITE);
                         }
                         tool(ui, rect.center(), i);
                         if r.on_hover_text(*title).clicked() {
@@ -442,7 +558,7 @@ async fn main() {
                     }
                 });
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(C::from_rgb(235, 234, 230)))
+                .frame(egui::Frame::NONE.fill(C::from_rgb(232, 235, 227)))
                 .show(ctx, |ui| {
                     let (area, r) =
                         ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
@@ -501,6 +617,18 @@ async fn main() {
                         )
                     };
                     let painter = ui.painter_at(area);
+                    let step = 22.;
+                    let x0 = area.left() + (-center.x * zoom).rem_euclid(step);
+                    let y0 = area.top() + (-center.y * zoom).rem_euclid(step);
+                    for x in 0..=(area.width() / step) as i32 {
+                        for y in 0..=(area.height() / step) as i32 {
+                            painter.circle_filled(
+                                egui::pos2(x0 + x as f32 * step, y0 + y as f32 * step),
+                                0.85,
+                                C::from_rgb(199, 206, 195),
+                            );
+                        }
+                    }
                     for n in roots {
                         let rect = screen(n);
                         if !area.intersects(rect) {
@@ -520,11 +648,7 @@ async fn main() {
                                 C::from_rgb(48, 112, 210),
                             );
                         }
-                        let col = if active {
-                            C::from_rgb(64, 132, 239)
-                        } else {
-                            C::from_gray(105)
-                        };
+                        let col = if active { JADE } else { C::from_gray(105) };
                         painter.text(
                             rect.left_top() - egui::vec2(0., 6.),
                             egui::Align2::LEFT_BOTTOM,
@@ -532,21 +656,25 @@ async fn main() {
                             egui::FontId::proportional(12.),
                             col,
                         );
-                        painter.rect_filled(rect, 0., C::WHITE);
-                        if let Some(tex) = textures.get(text(&n["id"])) {
-                            painter.image(
-                                tex.id(),
-                                rect,
-                                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                                C::WHITE,
+                        for i in 1..=6 {
+                            painter.rect_filled(
+                                rect.translate(egui::vec2(0., 4.)).expand(i as f32),
+                                14.,
+                                C::from_black_alpha(3),
                             );
+                        }
+                        painter.rect_filled(rect, 12., C::WHITE);
+                        if let Some(tex) = textures.get(text(&n["id"])) {
+                            egui::Image::new((tex.id(), rect.size()))
+                                .corner_radius(12)
+                                .paint_at(ui, rect);
                         }
                     }
                     if !node.is_null() {
                         painter.rect_stroke(
                             screen(node),
-                            0.,
-                            (1., C::from_rgb(88, 154, 255)),
+                            if node["depth"] == 0 { 12. } else { 4. },
+                            (1., JADE),
                             egui::StrokeKind::Outside,
                         );
                     }
@@ -642,11 +770,11 @@ fn fields(ui: &mut egui::Ui, items: &[(&str, String)]) {
     ui.horizontal(|ui| {
         for (label, v) in items {
             egui::Frame::new()
-                .fill(C::from_gray(252))
-                .corner_radius(5.)
-                .inner_margin(5)
+                .fill(C::from_rgb(239, 239, 233))
+                .corner_radius(10.)
+                .inner_margin(7)
                 .show(ui, |ui| {
-                    ui.set_width((w - 10.).max(20.));
+                    ui.set_width((w - 14.).max(20.));
                     ui.horizontal(|ui| {
                         ui.weak(*label);
                         ui.label(v);
@@ -656,7 +784,9 @@ fn fields(ui: &mut egui::Ui, items: &[(&str, String)]) {
     });
 }
 fn inspector(ui: &mut egui::Ui, n: &Value) {
-    section(ui, text(&n["name"]));
+    ui.add_space(10.);
+    ui.label(T::new(text(&n["name"])).size(18.).strong());
+    ui.add_space(6.);
     ui.separator();
     section(ui, "Layout");
     let f = |k| format!("{:.0}", num(n, k));
@@ -665,7 +795,7 @@ fn inspector(ui: &mut egui::Ui, n: &Value) {
     section(ui, "Flex");
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(egui::vec2(76., 74.), egui::Sense::hover());
-        ui.painter().rect_filled(r, 6., C::from_gray(252));
+        ui.painter().rect_filled(r, 6., C::from_rgb(239, 239, 233));
         for i in 0..3 {
             for j in 0..3 {
                 ui.painter().circle_filled(
@@ -677,8 +807,8 @@ fn inspector(ui: &mut egui::Ui, n: &Value) {
         }
         ui.vertical(|ui| {
             ui.label(match text(&n["layout"]) {
-                "vertical" => "↓   Vertical",
-                "horizontal" => "→   Horizontal",
+                "vertical" => "Vertical",
+                "horizontal" => "Horizontal",
                 _ => "Livre",
             });
             ui.weak(format!("Intervalo   {}", f("gap")));
