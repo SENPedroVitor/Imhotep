@@ -1,3 +1,4 @@
+import { validateStudio, studioOperation } from "./studio.js";
 import * as fontkit from "fontkit";
 import { assert } from "./document.js";
 export function validateFeatures(doc) {
@@ -98,8 +99,13 @@ export function validateFeatures(doc) {
       );
     if (n.layout !== undefined)
       assert(
-        ["none", "horizontal", "vertical"].includes(n.layout),
+        ["none", "grid", "horizontal", "vertical"].includes(n.layout),
         "Auto layout inválido",
+      );
+    if (n.columns !== undefined)
+      assert(
+        Number.isInteger(n.columns) && n.columns >= 1 && n.columns <= 24,
+        "Colunas inválidas",
       );
     for (const k of ["gap", "padding"])
       if (n[k] !== undefined)
@@ -256,7 +262,7 @@ export function validateFeatures(doc) {
           "key",
           "after-delay",
         ].includes(i.trigger) &&
-        ["navigate", "overlay", "back", "close", "animate"].includes(
+        ["navigate", "overlay", "back", "close", "animate", "set"].includes(
           i.action,
         ) &&
         [
@@ -270,6 +276,18 @@ export function validateFeatures(doc) {
       "Interação inválida",
     );
     interactionIds.add(i.id);
+    if (i.action === "set") assert(i.set, "Informe a variável e o valor");
+    for (const item of [i.when, i.set])
+      if (item !== undefined) {
+        assert(
+          item &&
+            typeof item.key === "string" &&
+            /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(item.key) &&
+            ["string", "boolean", "number"].includes(typeof item.value) &&
+            String(item.value).length <= 256,
+          "Condição ou variável inválida",
+        );
+      }
     if (["navigate", "overlay"].includes(i.action))
       assert(
         nodes.get(i.targetId)?.type === "frame" &&
@@ -342,9 +360,11 @@ export function validateFeatures(doc) {
       }
     }
   }
+  validateStudio(doc);
   return doc;
 }
 export function applyFeature(doc, op) {
+  if (studioOperation(doc, op)) return true;
   if (op.type === "set_project_data") {
     assert(
       [
@@ -456,6 +476,11 @@ export function applyFeature(doc, op) {
 }
 export function maintainFeatures(doc) {
   const ids = new Set(doc.nodes.map((n) => n.id));
+  if (doc.studio) {
+    for (const item of [...doc.studio.comments, ...doc.studio.tasks])
+      if (item.nodeId && !ids.has(item.nodeId)) delete item.nodeId;
+    doc.studio.links = doc.studio.links.filter((l) => ids.has(l.id));
+  }
   if (doc.interactions)
     doc.interactions = doc.interactions.filter(
       (i) => ids.has(i.nodeId) && (!i.targetId || ids.has(i.targetId)),

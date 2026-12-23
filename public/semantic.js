@@ -65,6 +65,15 @@ export function semanticStyle(n, parent) {
       style.minHeight = n.height + "px";
     }
   }
+  if (parent?.layout === "grid") style.width = "100%";
+  if (n.layout === "grid") {
+    style.display = "grid";
+    style.gridTemplateColumns =
+      "repeat(" + (n.columns || 2) + ",minmax(0,1fr))";
+    style.alignItems = "start";
+    delete style.flexDirection;
+    delete style.flexWrap;
+  }
   if (n.clip) style.overflow = "hidden";
   if (n.type === "text") {
     style.color = n.fill === "none" ? "transparent" : n.fill || "#242735";

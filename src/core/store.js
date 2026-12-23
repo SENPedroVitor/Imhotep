@@ -72,6 +72,15 @@ export class Store {
       throw e;
     }
   }
+  snapshot(projectId, revision) {
+    const row = this.db
+      .prepare(
+        "SELECT document FROM revisions WHERE projectId=? AND revision=?",
+      )
+      .get(projectId, revision);
+    assert(row, "Revisão inexistente", 404);
+    return validateDocument(JSON.parse(row.document));
+  }
   history(projectId) {
     this.get(projectId);
     return this.db
@@ -136,6 +145,8 @@ export class Store {
         };
       }
       const project = this.get(projectId);
+      if (operations !== undefined)
+        assert(Array.isArray(operations), "Operações inválidas");
       if (spec !== undefined) {
         assert(
           project.revision === baseRevision,
@@ -190,7 +201,12 @@ export class Store {
         doc = validateDocument(JSON.parse(row.document));
       } else
         try {
-          doc = applyOperations(project.document, operations);
+          doc = applyOperations(
+            project.document,
+            Array.isArray(operations)
+              ? operations.map((op) => ({ ...op, author }))
+              : operations,
+          );
         } catch (e) {
           if (rebasedFrom !== undefined && e instanceof AppError)
             throw new AppError(

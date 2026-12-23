@@ -77,6 +77,25 @@ export function layoutDocument(document) {
     const children = doc.nodes.filter((n) => n.parentId === parent.id),
       padding = parent.padding ?? 0,
       gap = parent.gap ?? 0;
+    if (parent.layout === "grid") {
+      const cols = parent.columns || 2,
+        width = Math.max(
+          1,
+          (parent.width - padding * 2 - gap * (cols - 1)) / cols,
+        );
+      let top = padding;
+      for (let i = 0; i < children.length; i += cols) {
+        const row = children.slice(i, i + cols);
+        row.forEach((n, j) => {
+          n.x = padding + j * (width + gap);
+          n.y = top;
+          n.width = width;
+          walk(n);
+        });
+        top += Math.max(...row.map((n) => n.height)) + gap;
+      }
+      return;
+    }
     const flexible = children.filter(
       (n) => n.constraints?.horizontal === "stretch",
     );

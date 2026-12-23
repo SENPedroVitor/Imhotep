@@ -42,6 +42,7 @@ export const nodeKeys = [
   "pathHeight",
   "src",
   "layout",
+  "columns",
   "gap",
   "padding",
   "componentId",

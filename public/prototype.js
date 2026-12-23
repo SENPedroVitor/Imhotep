@@ -85,7 +85,12 @@ export function mountPrototype(
       .filter((i) => i.trigger === "after-delay" && visible(i.nodeId))
       .map((i) => setTimeout(() => act(i), i.delay ?? i.duration));
   }
+  const variables = new Map();
+  const matches = (i) => !i.when || variables.get(i.when.key) === i.when.value;
   function act(i) {
+    if (!matches(i)) return;
+    if (i.set) variables.set(i.set.key, i.set.value);
+    if (i.action === "set") return;
     const now = performance.now();
     if (i.action === "animate") {
       const animation = doc.animations.find((a) => a.id === i.animationId);
@@ -198,6 +203,7 @@ export function mountPrototype(
     for (const id of ids) {
       const interaction = (doc.interactions || []).find(
         (i) =>
+          matches(i) &&
           i.nodeId === id &&
           i.trigger === trigger &&
           (trigger !== "key" || i.key === key),
@@ -258,6 +264,7 @@ export function mountPrototype(
     "click",
     () => {
       clearTransition();
+      variables.clear();
       active = first;
       overlay = null;
       stack = [];
@@ -279,6 +286,7 @@ export function mountPrototype(
         if (!next) return;
         clearTransition();
         first = next.startFrameId;
+        variables.clear();
         active = first;
         overlay = null;
         stack = [];

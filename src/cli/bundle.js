@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { encode } from "../core/files.js";
 import { exportCode } from "../core/export-code.js";
 import { format } from "prettier";
 
@@ -8,6 +9,7 @@ export async function bundle(project, frameId, output = "artifacts") {
   const frame = doc.nodes.find((n) => n.id === frameId && n.type === "frame");
   if (!frame) throw new Error("Informe o ID de um frame existente");
   const files = new Map();
+  files.set("project.imhotep", encode(doc));
   for (const [kind, name] of [
     ["react", "Design.tsx"],
     ["tailwind", "DesignTailwind.tsx"],
@@ -39,7 +41,7 @@ export async function bundle(project, frameId, output = "artifacts") {
     "README.md",
     `# ${frame.name}
 
-Revisão ${revision}. Copie Design.tsx para um projeto React com JSX automático e use:
+Revisão ${revision}. project.imhotep contém o projeto inteiro, incluindo tarefas e comentários. Revise antes de compartilhar. Copie Design.tsx para um projeto React com JSX automático e use:
 
 \`\`\`tsx
 import Design from "./Design";

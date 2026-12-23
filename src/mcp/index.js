@@ -7,7 +7,58 @@ const projectSchema = {
   type: "string",
   description: "ID do projeto autorizado neste servidor local",
 };
+import { plan } from "../core/studio.js";
 const tools = [
+  {
+    name: "get_studio",
+    description:
+      "Comentários e tarefas de todos os agentes, temas e conexões React. Use apply_patch com comment {id,nodeId,text}, resolve_comment {id}, task {id,role,text,nodeId}, claim_task {id}, submit_task {id,result}, review_task {id,approve}, define_theme {id,values}, use_theme {id}, connect_code {id,name,from,props}. O autor que assume entrega e outro revisa.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: projectSchema },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "plan_work",
+    description:
+      "Kendrick cria tarefas sequenciais para designer, developer e reviewer. Consulte get_studio para assumir as tarefas.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectSchema,
+        nodeId: { type: "string" },
+        brief: { type: "string" },
+        baseRevision: { type: "integer" },
+        author: { type: "string" },
+        operationId: { type: "string", maxLength: 95 },
+      },
+      required: [
+        "projectId",
+        "nodeId",
+        "brief",
+        "baseRevision",
+        "author",
+        "operationId",
+      ],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "compare_revision",
+    description: "Compara a revisão selecionada à atual.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectSchema,
+        from: { type: "integer", minimum: 0 },
+      },
+      required: ["projectId", "from"],
+      additionalProperties: false,
+    },
+  },
+
   {
     name: "get_design_system",
     description:
@@ -285,6 +336,24 @@ async function call(name, args) {
     content: [{ type: "text", text: JSON.stringify(data) }],
   });
   const { projectId, ...body } = args;
+  if (name === "get_studio") {
+    const p = await request(path);
+    return reply({ revision: p.revision, ...p.document.studio });
+  }
+  if (name === "compare_revision")
+    return reply(
+      await request(path + "/compare?from=" + encodeURIComponent(args.from)),
+    );
+  if (name === "plan_work") {
+    const { nodeId, brief, ...meta } = body;
+    const operations = plan(nodeId, brief, meta.operationId);
+    const event = await request(path + "/operations", { ...meta, operations });
+    return reply({
+      revision: event.revision,
+      tasks: operations.map((o) => o.id),
+    });
+  }
+
   if (name === "create_screen")
     return reply(await request(path + "/screens", body));
   if (name === "list_agents") return reply(await request(path + "/agents"));

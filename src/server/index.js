@@ -1,3 +1,5 @@
+import { compareDocs } from "../core/files.js";
+import { diffImage } from "../core/compare.js";
 import { outlineFonts } from "../core/fonts.js";
 import { Backups } from "../core/backups.js";
 import { Kendrick } from "../agents/kendrick.js";
@@ -195,10 +197,29 @@ export async function startServer({
         }
       }
       const match = url.pathname.match(
-        /^\/api\/projects\/([\w-]+)(?:\/(operations|history|restore|events|render|screens))?$/,
+        /^\/api\/projects\/([\w-]+)(?:\/(operations|history|restore|events|render|screens|compare))?$/,
       );
       if (match) {
         const [, projectId, action] = match;
+        if (action === "compare" && req.method === "GET") {
+          const from = url.searchParams.get("from");
+          assert(from && /^\d+$/.test(from), "Informe from");
+          const a = store.snapshot(projectId, Number(from)),
+            b = store.get(projectId);
+          if (url.searchParams.get("format") === "png") {
+            const { png } = await diffImage(
+              a,
+              b.document,
+              url.searchParams.get("frame"),
+            );
+            return send(200, png, "image/png");
+          }
+          return send(200, {
+            from: Number(from),
+            to: b.revision,
+            ...compareDocs(a, b.document),
+          });
+        }
         if (action === "screens" && req.method === "POST") {
           const { baseRevision, author, operationId, spec } = await body();
           assert(spec && typeof spec === "object", "Informe a spec");

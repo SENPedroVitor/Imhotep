@@ -1,5 +1,6 @@
 // Várias IAs no mesmo documento: presença, dono por tela (lease) e rebase
 // automático de lotes que mexem em nós diferentes dos que mudaram.
+import { studioActions } from "./studio.js";
 import { AppError, assert } from "./document.js";
 
 const ID = /^[\w-]{1,100}$/;
@@ -116,6 +117,10 @@ function descendants(doc, id) {
 export function touchedIds(operations, doc) {
   const touched = new Set();
   for (const op of operations || []) {
+    if (studioActions.includes(op.type)) {
+      touched.add("project:studio");
+      if (op.type.endsWith("theme")) touched.add("project:tokens");
+    }
     switch (op.type) {
       case "create_node":
         if (op.node?.id) touched.add(op.node.id);
@@ -159,6 +164,7 @@ export function touchedIds(operations, doc) {
 }
 
 const PROJECT_FIELDS = [
+  "studio",
   "name",
   "pages",
   "tokens",

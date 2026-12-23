@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { commands, run } from "./studio.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { request, baseUrl } from "./client.js";
@@ -6,7 +7,8 @@ import { describeDocument, lintDesign, buildScreen } from "../core/ai.js";
 try {
   const [command, projectId, ...args] = process.argv.slice(2);
   let result;
-  if (command === "projects" && projectId === "list")
+  if (commands.includes(command)) result = await run(command, projectId, args);
+  else if (command === "projects" && projectId === "list")
     result = await request("/api/projects");
   else if (command === "create")
     result = await request("/api/projects", {

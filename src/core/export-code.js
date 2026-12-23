@@ -6,6 +6,8 @@ import { mountPrototype } from "../../public/prototype.js";
 import { evaluateMotion, ease } from "../../public/motion.js";
 export async function exportCode(doc, format = "html", frameId) {
   doc = structuredClone(doc);
+  const links = doc.studio?.links || [];
+  delete doc.studio;
   for (const n of doc.nodes)
     for (const [key, id] of Object.entries(n.tokenBindings || {})) {
       const token = doc.tokens.find((t) => t.id === id);
@@ -51,7 +53,25 @@ export async function exportCode(doc, format = "html", frameId) {
     const root =
       doc.nodes.find((n) => n.id === frameId) ||
       doc.nodes.find((n) => n.type === "frame" && !n.parentId);
+    const imports = new Map();
     const render = (n) => {
+      const link =
+        links.find((l) => l.id === n.id) ||
+        links.find((l) => l.id === n.componentId);
+      if (link) {
+        if (!imports.has(link.id))
+          imports.set(link.id, { ...link, alias: "Linked" + imports.size });
+        const { alias } = imports.get(link.id);
+        const label = doc.nodes.find(
+          (c) => c.parentId === n.id && c.type === "text",
+        )?.text;
+        return `<${alias} {...${safe(link.props || {})}} style={${safe(
+          semantic.semanticStyle(
+            n,
+            doc.nodes.find((p) => p.id === n.parentId),
+          ),
+        )}}>${label === undefined ? "" : "{" + safe(label) + "}"}</${alias}>`;
+      }
       const parent = doc.nodes.find((p) => p.id === n.parentId),
         tag = semantic.semanticTag(n, parent),
         style = semantic.semanticStyle(n, parent);
@@ -74,7 +94,23 @@ export async function exportCode(doc, format = "html", frameId) {
         .map(render)
         .join("")}</${tag}>`;
     };
-    return `// Componente semântico responsivo. Configure auto layout e constraints no Imhotep.\n// Interações e motion executáveis são exportados no HTML; este componente é visual.\n// ${format === "tailwind" ? "Classes Tailwind para estrutura; estilos de geometria e tokens são explícitos." : "Sem dependência de CSS externo."}\nexport default function Design(){return <><style>{${JSON.stringify(fonts.join(""))}}</style>${root ? render({ ...root, parentId: undefined, x: 0, y: 0 }) : "<div />"}</>;}\n`;
+    const markup = root
+      ? render({ ...root, parentId: undefined, x: 0, y: 0 })
+      : "<div />";
+    const header = [...imports.values()]
+      .map(
+        (l) =>
+          "import " +
+          (l.default ? l.alias : "{" + l.name + " as " + l.alias + "}") +
+          " from " +
+          JSON.stringify(l.from) +
+          ";\n",
+      )
+      .join("");
+    return (
+      header +
+      `// Componente semântico responsivo. Configure auto layout e constraints no Imhotep.\n// Interações e motion executáveis são exportados no HTML; este componente é visual.\n// ${format === "tailwind" ? "Classes Tailwind para estrutura; estilos de geometria e tokens são explícitos." : "Sem dependência de CSS externo."}\nexport default function Design(){return <><style>{${JSON.stringify(fonts.join(""))}}</style>${markup}</>;}\n`
+    );
   }
   const runtime = `const icons=${safe(icons)};const escapeXml=${escapeXml.toString()};${Object.entries(
     semantic,
