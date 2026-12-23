@@ -10,6 +10,7 @@ import {
   applyOperations,
   blankDocument,
 } from "./document.js";
+import { rebaseCheck } from "./agents.js";
 export class Store {
   constructor(directory = process.env.IMHOTEP_DATA_DIR || "./data") {
     this.directory = resolve(directory);
@@ -127,11 +128,33 @@ export class Store {
         };
       }
       const project = this.get(projectId);
-      assert(
-        project.revision === baseRevision,
-        "O projeto mudou. Recarregue antes de editar.",
-        409,
-      );
+      let rebasedFrom;
+      if (project.revision !== baseRevision) {
+        // Rebase automático: lote antigo só entra se mexer em nós que
+        // nenhuma outra IA alterou desde a revisão base dele.
+        assert(
+          restoreRevision === undefined && baseRevision < project.revision,
+          "O projeto mudou. Recarregue antes de editar.",
+          409,
+        );
+        const baseRow = this.db
+          .prepare(
+            "SELECT document FROM revisions WHERE projectId=? AND revision=?",
+          )
+          .get(projectId, baseRevision);
+        assert(baseRow, "Revisão base não encontrada", 409);
+        const check = rebaseCheck(
+          operations,
+          JSON.parse(baseRow.document),
+          project.document,
+        );
+        assert(
+          check.ok,
+          `Conflito com edição simultânea nos nós: ${check.conflicting.join(", ")}. Recarregue e reaplique.`,
+          409,
+        );
+        rebasedFrom = baseRevision;
+      }
       let doc;
       if (restoreRevision !== undefined) {
         assert(
@@ -145,14 +168,25 @@ export class Store {
           .get(projectId, restoreRevision);
         assert(row, "Revisão não encontrada", 404);
         doc = validateDocument(JSON.parse(row.document));
-      } else doc = applyOperations(project.document, operations);
+      } else
+        try {
+          doc = applyOperations(project.document, operations);
+        } catch (e) {
+          if (rebasedFrom !== undefined && e instanceof AppError)
+            throw new AppError(
+              `Rebase da revisão ${rebasedFrom} falhou: ${e.message}`,
+              409,
+            );
+          throw e;
+        }
       const revision = project.revision + 1,
         now = new Date().toISOString(),
         json = JSON.stringify(doc);
       const summary =
         restoreRevision !== undefined
           ? `Restaurada revisão ${restoreRevision}`
-          : operations.map((op) => op.type).join(", ");
+          : operations.map((op) => op.type).join(", ") +
+            (rebasedFrom !== undefined ? ` (rebase de ${rebasedFrom})` : "");
       this.db
         .prepare(
           "UPDATE projects SET name=?,revision=?,document=?,updatedAt=? WHERE id=?",
@@ -180,6 +214,7 @@ export class Store {
         summary,
         createdAt: now,
         replayed: false,
+        ...(rebasedFrom !== undefined ? { rebasedFrom } : {}),
       };
     } catch (e) {
       this.db.exec("ROLLBACK");

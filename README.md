@@ -1,6 +1,6 @@
 # Imhotep
 
-Editor de design **operado só por IA**. Não há interface humana: quem desenha é o agente, via MCP ou CLI; a pessoa dirige pelo chat do agente e revisa renders e exportações. Versão 0.5.
+Editor de design **operado só por IA**. Não há interface humana: quem desenha é o agente, via MCP ou CLI; a pessoa dirige pelo chat do agente e revisa renders e exportações. Versão 0.6.
 
 O núcleo é headless: documento validado em SQLite, revisão com concorrência otimista, operações transacionais e idempotentes com autoria, renderização SVG/PNG sem navegador e exportação para HTML, React/TSX e Tailwind/TSX.
 
@@ -42,7 +42,7 @@ Configure um servidor MCP **stdio** no agente com caminho absoluto:
 }
 ```
 
-Ferramentas: `list_projects`, `create_project`, `describe_document`, `get_document_tree`, `get_node`, `list_pages`, `create_screen`, `apply_patch`, `lint_design`, `render_frame`, `export_code`, `get_prototype_graph`, `get_animation_timeline`, `list_assets`, `get_revision_history` e `restore_revision`. O servidor HTTP precisa estar em execução; o agente opera com todos os navegadores fechados.
+Ferramentas: `list_agents`, `agent_heartbeat`, `claim_frame`, `release_frame`, `list_projects`, `create_project`, `describe_document`, `get_document_tree`, `get_node`, `list_pages`, `create_screen`, `apply_patch`, `lint_design`, `render_frame`, `export_code`, `get_prototype_graph`, `get_animation_timeline`, `list_assets`, `get_revision_history` e `restore_revision`. O servidor HTTP precisa estar em execução; o agente opera com todos os navegadores fechados.
 
 ### Spec de tela (`create_screen`)
 
@@ -71,6 +71,7 @@ Com o servidor ligado:
 npm run cli -- projects list
 npm run cli -- create 'Meu canvas'
 npm run cli -- describe ID_DO_PROJETO
+npm run cli -- agents ID_DO_PROJETO
 npm run cli -- screen ID_DO_PROJETO examples/screen-login.json
 npm run cli -- lint ID_DO_PROJETO
 npm run cli -- render ID_DO_PROJETO /tmp/tela.png ID_DO_FRAME
@@ -81,6 +82,24 @@ npm run cli -- history ID_DO_PROJETO
 npm run cli -- restore ID_DO_PROJETO REVISAO_ALVO REVISAO_ATUAL
 npm run cli -- backup create
 npm run cli -- validate examples/orbit.json
+```
+
+## Várias IAs ao mesmo tempo
+
+Um servidor, vários agentes MCP conectados, cada um com seu `author`. Para não pisarem um no outro:
+
+- `agent_heartbeat` anuncia presença (quem, qual tela, fazendo o quê); `list_agents` mostra quem está online e os leases ativos.
+- `claim_frame` pega a posse de uma tela por 90s (heartbeat renova); outra IA tentando editar tela alheia recebe 409 com o nome do dono. `release_frame` solta ao terminar.
+- **Rebase automático**: lote baseado em revisão antiga entra se mexer só em nós que ninguém alterou desde então; mesmo nó vira conflito nomeando os nós. O retorno traz `rebasedFrom` quando isso acontece.
+- Papéis rendem mais que quantidade: uma IA orquestra, uma desenha, uma critica com `render_frame` + `lint_design`, uma exporta.
+
+Para **assistir os bots trabalhando**, abra `http://127.0.0.1:4173/assistir` (aceita `?project=ID`): página somente leitura com as telas ao vivo, avatar de cada bot sobre a tela que ele está editando, status, donos por tela e feed de atividade via SSE. Nenhuma escrita parte dela.
+
+Demo com três bots simultâneos (montana, codex e claude, cada um numa tela):
+
+```bash
+npm start          # terminal 1
+npm run demo:bots  # terminal 2; imprime a URL do /assistir
 ```
 
 ## Dados, concorrência e acesso
@@ -100,4 +119,4 @@ Os testes cobrem o núcleo transacional, CLI/MCP por subprocessos, renderizaçã
 
 ## Histórico
 
-Até a 0.4 o Imhotep tinha um editor visual humano competindo com o Figma. Na 0.5 a interface humana foi removida do servidor e o produto passou a ser só para agentes; detalhes e lista de arquivos legados em [`docs/RELEASE_0.5.md`](docs/RELEASE_0.5.md).
+Até a 0.4 o Imhotep tinha um editor visual humano competindo com o Figma. Na 0.5 a interface humana foi removida do servidor e o produto passou a ser só para agentes; detalhes em [`docs/RELEASE_0.5.md`](docs/RELEASE_0.5.md); multi-agente e espectador ao vivo na [`docs/RELEASE_0.6.md`](docs/RELEASE_0.6.md).

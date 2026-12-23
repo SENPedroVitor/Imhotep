@@ -11,6 +11,7 @@ import sharp from "sharp";
 import { Store } from "../core/store.js";
 import { AppError, assert } from "../core/document.js";
 import { renderSvg } from "../../public/renderer.js";
+import { AgentPresence, assertLeaseAllows } from "../core/agents.js";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export async function startServer({
   port = Number(process.env.PORT || 4173),
@@ -70,6 +71,7 @@ export async function startServer({
   );
   backupTimer.unref();
   const clients = new Map();
+  const presence = new AgentPresence();
   const broadcast = (event) => {
     for (const res of clients.get(event.projectId) ?? [])
       res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -166,6 +168,35 @@ export async function startServer({
           return send(201, store.create(b.name, b.document));
         }
       }
+      const agentMatch = url.pathname.match(
+        /^\/api\/projects\/([\w-]+)\/agents(?:\/(heartbeat|claim|release))?$/,
+      );
+      if (agentMatch) {
+        const [, projectId, action] = agentMatch;
+        const project = store.get(projectId);
+        if (!action && req.method === "GET")
+          return send(200, presence.list(projectId));
+        if (action && req.method === "POST") {
+          const b = await body();
+          if (action === "heartbeat")
+            return send(
+              200,
+              presence.heartbeat({ ...b, projectId }),
+            );
+          assert(
+            project.document.nodes.some(
+              (n) => n.id === b.frameId && n.type === "frame",
+            ),
+            "Frame não encontrado",
+            404,
+          );
+          const result =
+            action === "claim"
+              ? presence.claim({ ...b, projectId })
+              : presence.release({ ...b, projectId });
+          return send(result.ok ? 200 : 409, result);
+        }
+      }
       const match = url.pathname.match(
         /^\/api\/projects\/([\w-]+)(?:\/(operations|history|restore|events|render))?$/,
       );
@@ -189,6 +220,13 @@ export async function startServer({
             assert(
               b.restoreRevision !== undefined && b.operations === undefined,
               "Revisão de restauração obrigatória",
+            );
+          if (action === "operations")
+            assertLeaseAllows(
+              presence,
+              store.get(projectId),
+              b.author,
+              b.operations,
             );
           const event = store.mutate(projectId, b);
           if (!event.replayed) broadcast(event);
@@ -239,16 +277,37 @@ export async function startServer({
           return;
         }
       }
+      // Espectador ao vivo (somente leitura): ver os bots trabalhando.
+      // Não é editor: nenhuma escrita parte daqui.
+      const spectator = {
+        "/assistir": ["assistir.html", "text/html"],
+        "/assistir.js": ["assistir.js", "text/javascript"],
+        "/assistir.css": ["assistir.css", "text/css"],
+        "/renderer.js": ["renderer.js", "text/javascript"],
+        "/icons.js": ["icons.js", "text/javascript"],
+      }[url.pathname];
+      if (req.method === "GET" && spectator) {
+        res.setHeader(
+          "Content-Security-Policy",
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        );
+        return send(
+          200,
+          await readFile(resolve(root, "public", spectator[0])),
+          spectator[1],
+        );
+      }
       // Sem interface humana: o Imhotep é operado só por IA via MCP/CLI.
       // A raiz devolve um cartão JSON para o agente se orientar.
       if (req.method === "GET" && url.pathname === "/")
         return send(200, {
           name: "imhotep",
-          version: "0.5.0",
+          version: "0.6.0",
           mode: "ai-only",
           description:
             "Editor de design operado só por IA. Não há interface humana; use o MCP (src/mcp/index.js) ou a CLI (src/cli/index.js).",
           health: "/api/health",
+          assistir: "/assistir",
           projects: "/api/projects",
         });
       throw new AppError("Rota não encontrada", 404);

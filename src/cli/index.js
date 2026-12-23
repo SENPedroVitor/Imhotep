@@ -98,7 +98,7 @@ try {
     result = { output };
   } else
     throw new Error(
-      "Comandos: projects list | create <nome> | describe <id> | lint <id> | screen <id> <spec.json> | inspect <id> | apply <id> <pedido.json> | render <id> <arquivo.png|svg> [frame] | export <id> <arquivo.html|tsx> | history <id> | restore <id> <alvo> <atual> | validate <documento.json> | backup create",
+      "Comandos: projects list | create <nome> | describe <id> | lint <id> | agents <id> | claim <id> <frame> | release <id> <frame> | screen <id> <spec.json> | inspect <id> | apply <id> <pedido.json> | render <id> <arquivo.png|svg> [frame] | export <id> <arquivo.html|tsx> | history <id> | restore <id> <alvo> <atual> | validate <documento.json> | backup create",
     );
   console.log(JSON.stringify(result, null, 2));
 } catch (e) {

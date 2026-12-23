@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Imhotep · bots ao vivo</title>
+    <link rel="stylesheet" href="/assistir.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand"><span class="dot"></span> Imhotep · bots ao vivo</div>
+      <div class="meta">
+        <span id="project-name">carregando…</span>
+        <span id="revision" class="pill">rev —</span>
+        <span class="pill watch">só assistindo</span>
+      </div>
+    </header>
+    <main>
+      <section id="stage">
+        <div id="frames"></div>
+        <div id="bots"></div>
+        <p id="empty">Nenhuma tela ainda. Quando uma IA criar a primeira, ela aparece aqui.</p>
+      </section>
+      <aside>
+        <h2>Bots online</h2>
+        <ul id="agent-list"></ul>
+        <h2>Atividade</h2>
+        <ol id="feed"></ol>
+      </aside>
+    </main>
+    <script type="module" src="/assistir.js"></script>
+  </body>
+</html>

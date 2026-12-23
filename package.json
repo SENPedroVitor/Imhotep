@@ -1,6 +1,6 @@
 {
   "name": "imhotep",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "Editor de design operado só por IA (MCP/CLI), sem interface humana",
@@ -24,7 +24,8 @@
     "test:wendler": "node scripts/verify-wendler.mjs",
     "connect:wendler": "node scripts/connect-wendler.mjs",
     "service:install": "node scripts/install-service.mjs",
-    "test:design": "node scripts/verify-design.mjs"
+    "test:design": "node scripts/verify-design.mjs",
+    "demo:bots": "node scripts/demo-bots.mjs"
   },
   "dependencies": {
     "fontkit": "^2.0.4",

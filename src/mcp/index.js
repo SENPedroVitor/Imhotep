@@ -110,6 +110,62 @@ const tools = [
     },
   },
   {
+    name: "list_agents",
+    description:
+      "Lista IAs online no projeto e qual tela (frame) cada uma está editando, com leases ativos. Consulte antes de pegar uma tela.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: projectSchema },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "claim_frame",
+    description:
+      "Pega a posse de uma tela para editar sem outra IA mexer nela. Lease de 90s, renovado pelo heartbeat. Se outra IA já é dona, devolve 409 com o dono: trabalhe em outra tela ou proponha.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectSchema,
+        agentId: { type: "string" },
+        frameId: { type: "string" },
+      },
+      required: ["projectId", "agentId", "frameId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "release_frame",
+    description: "Solta a posse de uma tela ao terminar de editar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectSchema,
+        agentId: { type: "string" },
+        frameId: { type: "string" },
+      },
+      required: ["projectId", "agentId", "frameId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "agent_heartbeat",
+    description:
+      "Anuncia presença: quem você é, em qual tela está e o que está fazendo. Renova seu lease. Chame ao começar e a cada ~30s enquanto trabalha.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectSchema,
+        agentId: { type: "string" },
+        frameId: { type: "string" },
+        status: { type: "string" },
+      },
+      required: ["projectId", "agentId"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "list_projects",
     description: "Lista projetos persistidos no servidor",
     inputSchema: {
@@ -308,9 +364,9 @@ for await (const line of lines) {
           ? version
           : "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "imhotep", version: "0.5.0" },
+        serverInfo: { name: "imhotep", version: "0.6.0" },
         instructions:
-          "Imhotep é um editor de design operado só por IA: não há interface humana. Fluxo: list_projects ou create_project, describe_document para contexto, create_screen para telas novas ou apply_patch para ajustes, render_frame para olhar o resultado, lint_design para criticar e corrigir, export_code para entregar. Toda escrita exige baseRevision atual, operationId único e author.",
+          "Imhotep é um editor de design operado só por IA: não há interface humana. Fluxo: list_projects ou create_project, describe_document para contexto, create_screen para telas novas ou apply_patch para ajustes, render_frame para olhar o resultado, lint_design para criticar e corrigir, export_code para entregar. Com várias IAs: agent_heartbeat para anunciar presença, list_agents para ver quem está onde, claim_frame para pegar uma tela e release_frame ao soltar; lotes em nós diferentes sofrem rebase automático, mesmo nó vira conflito. Toda escrita exige baseRevision atual, operationId único e author.",
       };
     } else if (msg.method === "ping") result = {};
     else if (msg.method === "tools/list") result = { tools };
