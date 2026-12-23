@@ -1,6 +1,7 @@
 // Ferramentas de alto nível para agentes: o Imhotep é operado só por IA
 // (MCP/CLI), então estas funções traduzem intenção de design em operações
 // do documento e devolvem contexto compacto para o agente decidir.
+import { layoutDocument } from "../../public/renderer.js";
 import { randomUUID } from "node:crypto";
 
 const uid = (kind, i) =>
@@ -67,15 +68,17 @@ export function describeDocument(doc) {
         fill: n.fill,
         parentId: n.parentId,
       })),
-    tokens: Object.keys(doc.tokens || {}),
+    tokens: doc.tokens || [],
     interactions: (doc.interactions || []).length,
     animations: (doc.animations || []).length,
   };
 }
 
-const GENERIC = /^(frame|rectangle|ellipse|text|group|retângulo|elipse|texto)\s*\d*$/i;
+const GENERIC =
+  /^(frame|rectangle|ellipse|text|group|retângulo|elipse|texto)\s*\d*$/i;
 
 export function lintDesign(doc) {
+  doc = layoutDocument(doc);
   const nodes = doc.nodes || [];
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const issues = [];
@@ -165,13 +168,36 @@ const linesFor = (text, fontSize, width) =>
 // kinds: heading | text | button | input | card | image | divider | spacer
 export function buildScreen(spec, doc) {
   if (!spec || typeof spec !== "object") throw new Error("Spec inválida");
+  const tokens = [...(doc?.tokens || [])];
+  for (const token of spec.tokens ?? []) {
+    const previous = tokens.find((t) => t.id === token.id);
+    if (
+      previous &&
+      (previous.type !== token.type || previous.value !== token.value)
+    )
+      throw new Error("Token já existente com outro valor: " + token.id);
+    if (!previous) tokens.push(token);
+  }
+  function resolve(value, type, bindings, key) {
+    if (typeof value !== "string" || !value.startsWith("$")) return value;
+    const token = tokens.find((t) => t.id === value.slice(1));
+    if (!token || token.type !== type)
+      throw new Error("Token ausente ou incompatível: " + value);
+    bindings[key] = token.id;
+    return token.value;
+  }
+  const frameBindings = {};
   const elements = spec.elements;
   if (!Array.isArray(elements) || !elements.length)
     throw new Error("Spec precisa de elements[] não vazio");
   const width = spec.width ?? 390;
   const height = spec.height ?? 844;
-  const padding = spec.padding ?? 24;
-  const gap = spec.gap ?? 16;
+  const padding =
+    resolve(spec.padding, "number", frameBindings, "padding") ?? 24;
+  const gap = resolve(spec.gap, "number", frameBindings, "gap") ?? 16;
+  const auto = !!(frameBindings.padding || frameBindings.gap);
+  if (auto && elements.some((el) => el.kind === "spacer"))
+    throw new Error("Use gap e padding sem spacer no layout automático");
   const contentW = width - padding * 2;
   const roots = (doc?.nodes || []).filter((n) => !n.parentId);
   const x = roots.length
@@ -189,16 +215,43 @@ export function buildScreen(spec, doc) {
         y: 0,
         width,
         height,
-        fill: spec.background || "#FFFFFF",
+        fill:
+          resolve(spec.background, "color", frameBindings, "fill") || "#FFFFFF",
+        tokenBindings: frameBindings,
+        ...(auto ? { layout: "vertical", gap, padding } : {}),
         radius: spec.radius ?? 0,
         clip: true,
       },
     },
   ];
+  if (tokens.length > (doc?.tokens?.length ?? 0))
+    operations.unshift({
+      type: "set_project_data",
+      field: "tokens",
+      value: tokens,
+    });
   let cursor = padding;
   const push = (node) =>
-    operations.push({ type: "create_node", node: { parentId: frameId, ...node } });
-  const textNode = (i, name, text, y, fontSize, color, weight, w = contentW) => ({
+    operations.push({
+      type: "create_node",
+      node: {
+        parentId: frameId,
+        ...(auto
+          ? { constraints: { horizontal: "stretch", vertical: "top" } }
+          : {}),
+        ...node,
+      },
+    });
+  const textNode = (
+    i,
+    name,
+    text,
+    y,
+    fontSize,
+    color,
+    weight,
+    w = contentW,
+  ) => ({
     id: uid("text", i),
     type: "text",
     name,
@@ -214,7 +267,31 @@ export function buildScreen(spec, doc) {
   });
 
   elements.forEach((el, i) => {
+    if (el.componentId) {
+      const source = doc.nodes.find(
+        (n) => n.componentMain && n.id === el.componentId,
+      );
+      if (!source) throw new Error("Componente inexistente: " + el.componentId);
+      operations.push({
+        type: "instantiate_component",
+        id: uid("instance", i),
+        componentId: source.id,
+        parentId: frameId,
+        x: padding,
+        y: cursor,
+      });
+      cursor += source.height + gap;
+      return;
+    }
     const kind = el.kind || "text";
+    const box = {},
+      labelBindings = {};
+    el = {
+      ...el,
+      fill: resolve(el.fill, "color", box, "fill"),
+      color: resolve(el.color, "color", labelBindings, "fill"),
+      fontSize: resolve(el.fontSize, "number", labelBindings, "fontSize"),
+    };
     if (kind === "spacer") {
       cursor += el.height ?? gap;
       return;
@@ -232,6 +309,7 @@ export function buildScreen(spec, doc) {
         el.color || (kind === "heading" ? "#111827" : "#4B5563"),
         kind === "heading" ? 700 : 400,
       );
+      node.tokenBindings = labelBindings;
       push(node);
       cursor += node.height + gap;
       return;
@@ -239,6 +317,7 @@ export function buildScreen(spec, doc) {
     if (kind === "divider") {
       push({
         id: uid("divider", i),
+        tokenBindings: box,
         type: "rectangle",
         name: el.name || "Divisor",
         x: padding,
@@ -254,6 +333,7 @@ export function buildScreen(spec, doc) {
       const h = el.height ?? 200;
       push({
         id: uid("image", i),
+        tokenBindings: box,
         type: "rectangle",
         name: el.name || "Imagem",
         x: padding,
@@ -272,13 +352,17 @@ export function buildScreen(spec, doc) {
       const boxId = uid(kind, i);
       push({
         id: boxId,
+        tokenBindings: box,
         type: "frame",
-        name: el.name || { button: "Botão", input: "Campo", card: "Card" }[kind],
+        name:
+          el.name || { button: "Botão", input: "Campo", card: "Card" }[kind],
         x: padding,
         y: cursor,
         width: contentW,
         height: h,
-        fill: el.fill || (kind === "button" ? "#2563EB" : isCard ? "#F9FAFB" : "#FFFFFF"),
+        fill:
+          el.fill ||
+          (kind === "button" ? "#2563EB" : isCard ? "#F9FAFB" : "#FFFFFF"),
         stroke: kind === "input" ? "#D1D5DB" : undefined,
         strokeWidth: kind === "input" ? 1 : undefined,
         radius: el.radius ?? (isCard ? 16 : 12),
@@ -292,21 +376,49 @@ export function buildScreen(spec, doc) {
         title,
         isCard ? cursor + 16 : cursor + Math.round((h - fontSize * 1.3) / 2),
         fontSize,
-        el.color || (kind === "button" ? "#FFFFFF" : kind === "input" ? "#6B7280" : "#111827"),
+        el.color ||
+          (kind === "button"
+            ? "#FFFFFF"
+            : kind === "input"
+              ? "#6B7280"
+              : "#111827"),
         kind === "button" || isCard ? 600 : 400,
         contentW - 32,
       );
+      label.tokenBindings = labelBindings;
       label.parentId = boxId;
-      label.x = isCard || kind === "input" ? 16 : Math.max(16, Math.round((contentW - textWidth(title, fontSize)) / 2));
-      if (kind === "button") label.width = Math.min(contentW - 32, textWidth(title, fontSize));
+      label.x =
+        isCard || kind === "input"
+          ? 16
+          : Math.max(
+              16,
+              Math.round((contentW - textWidth(title, fontSize)) / 2),
+            );
+      if (kind === "button")
+        label.width = Math.min(contentW - 32, textWidth(title, fontSize));
       label.y -= cursor;
       operations.push({ type: "create_node", node: label });
       if (isCard && rest.length) {
-        const body = textNode(i + 1000, "Card texto", rest.join("\n"), 16 + fontSize * 1.3 + 6, 14, "#4B5563", 400, contentW - 32);
+        const body = textNode(
+          i + 1000,
+          "Card texto",
+          rest.join("\n"),
+          16 + fontSize * 1.3 + 6,
+          14,
+          "#4B5563",
+          400,
+          contentW - 32,
+        );
         body.parentId = boxId;
         body.x = 16;
         operations.push({ type: "create_node", node: body });
       }
+      if (el.component)
+        operations.push({
+          type: "create_component",
+          id: boxId,
+          variant: el.variant,
+        });
       cursor += h + gap;
       return;
     }

@@ -4,3 +4,5 @@ artifacts/
 .env
 *.sqlite*
 backups/
+
+desktop/target/

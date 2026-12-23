@@ -1,19 +1,71 @@
 # Imhotep
 
-Editor de design **operado só por IA**. Não há interface humana: quem desenha é o agente, via MCP ou CLI; a pessoa dirige pelo chat do agente e revisa renders e exportações. Versão 0.6.
+Editor de design **operado só por IA**. O agente desenha via MCP ou CLI. Você acompanha no canvas ao vivo e baixa as telas ou os componentes.
 
 O núcleo é headless: documento validado em SQLite, revisão com concorrência otimista, operações transacionais e idempotentes com autoria, renderização SVG/PNG sem navegador e exportação para HTML, React/TSX e Tailwind/TSX.
 
-## Executar
+## Aplicativo nativo para Linux e Windows
 
-Requisitos: **Node.js 24 ou superior** e npm. Sem desktop gráfico, Docker, conta externa ou chave de modelo.
+Leia o [guia do aplicativo em Rust](desktop/README.md). Para desenvolver, instale Rust e Bun, rode `bun install --frozen-lockfile` e depois `bun run desktop`.
+
+## Executar o servidor e a demonstração
+
+Requisitos: **Bun 1.3.14 ou superior**. Sem desktop gráfico, Docker, conta externa ou chave de modelo.
 
 ```bash
-npm ci
-npm start
+bun install --frozen-lockfile
+bun run studio
 ```
 
-O servidor escuta em `http://127.0.0.1:4173`. Abrir esse endereço no navegador devolve só um cartão JSON (`mode: "ai-only"`) — não existe editor para clicar. Variáveis: `PORT`, `IMHOTEP_DATA_DIR` (padrão `./data`), `IMHOTEP_URL` (URL usada por CLI/MCP), `IMHOTEP_AUTHOR`, `IMHOTEP_PUBLIC_ORIGIN` e `IMHOTEP_BACKUP_DIR`. Para acesso de outra máquina da rede privada, `npm run start:tailscale` adiciona o IP Tailscale detectado sem abrir a porta em todas as interfaces.
+Abra [o canvas local](http://127.0.0.1:4173/assistir) ou use o link impresso no terminal. Com o banco vazio, o estúdio cria uma biblioteca e uma tela de assinatura que reutiliza os três componentes da biblioteca. Nas próximas execuções, abre o projeto mais recente. O canvas permite trocar de projeto, mudar o zoom e baixar PNG, HTML, React ou Tailwind. A edição continua com os agentes.
+
+### Conectar o Codex ou Claude Code
+
+Em outro terminal, na mesma pasta, rode `bun run setup:mcp`. Execute o comando Bash mostrado para o cliente desejado, reinicie o cliente e mantenha o estúdio ligado. Para outros clientes, use `bun run --silent setup:mcp -- --json` e mescle a entrada imhotep na configuração existente. Os comandos usam os caminhos da máquina onde são gerados.
+
+Experimente pedir ao agente:
+
+> Abra o projeto Estúdio Imhotep. Use get_design_system para identificar o botão principal. Crie uma tela de confirmação usando esse componente e os tokens de título e espaçamento. Renderize em PNG e rode lint_design.
+
+### Biblioteca e Design System
+
+Veja [o kit de exemplo](examples/system.json). Para adicionar a biblioteca a um projeto existente, execute `bun run cli -- screen ID_DO_PROJETO examples/system.json`. Os componentes e tokens pertencem ao projeto.
+
+- Em `create_screen`, use `component: true` em button, input ou card. Para reutilizar, inclua `{"componentId":"ID_DO_COMPONENTE"}` em elements. A instância herda mudanças de propriedades do principal até receber uma substituição local. Mudanças na estrutura de filhos exigem recriar a instância.
+- Referências como `"$brand"` em fill, color e background e `"$title"` em fontSize acompanham o token. Referenciar gap ou padding ativa layout vertical automático, incompatível com spacer. Verifique a altura dos textos após aumentar a fonte.
+- Para alterar tokens por MCP, consulte get_design_system e envie a lista completa via apply_patch com `{"type":"set_project_data","field":"tokens","value":[...]}`. Omitir tokens remove seus vínculos. A criação de tela exige a revisão atual. Reenvie o mesmo pedido com o mesmo operationId apenas em caso de dúvida sobre a confirmação.
+
+### Exportar para um projeto React
+
+```bash
+bun run cli -- projects list
+bun run cli -- describe ID_DO_PROJETO
+bun run cli -- bundle ID_DO_PROJETO ID_DO_FRAME
+```
+
+A pasta criada em artifacts inclui Design.tsx, DesignTailwind.tsx, tokens.css, tokens.json e instruções. Para telas raiz inclui também o protótipo HTML, que contém o documento completo. Revise os dados antes de compartilhar. Os componentes são visuais, com estilos resolvidos na exportação. Conecte eventos, formulários e serviços no aplicativo de destino.
+
+### Demonstração sem servidor persistente
+
+```bash
+bun run demo
+```
+
+Abra o `index.html` indicado no terminal. A demonstração cria uma tela de login de exemplo e salva também `tela.png`, `Tela.tsx` e `lint.json` em uma pasta nova dentro de `artifacts/`. O login é um protótipo visual. A demonstração usa um banco temporário e encerra o servidor ao terminar.
+
+Para experimentar outro design, copie e edite [a especificação de exemplo](examples/screen-login.json). O segundo argumento define a pasta de saída.
+
+```bash
+bun run demo -- minha-tela.json artifacts
+```
+
+### Servidor para projetos persistentes
+
+```bash
+bun run start
+```
+
+O servidor escuta em `http://127.0.0.1:4173`. Abrir esse endereço no navegador devolve só um cartão JSON (`mode: "ai-only"`) — não existe editor para clicar. Variáveis: `PORT`, `IMHOTEP_DATA_DIR` (padrão `./data`), `IMHOTEP_URL` (URL usada por CLI/MCP), `IMHOTEP_AUTHOR`, `IMHOTEP_PUBLIC_ORIGIN` e `IMHOTEP_BACKUP_DIR`. Para acesso de outra máquina da rede privada, `bun run start:tailscale` adiciona o IP Tailscale detectado sem abrir a porta em todas as interfaces.
 
 ## Fluxo do agente
 
@@ -34,7 +86,7 @@ Configure um servidor MCP **stdio** no agente com caminho absoluto:
 {
   "mcpServers": {
     "imhotep": {
-      "command": "node",
+      "command": "bun",
       "args": ["/caminho/para/Imhotep/src/mcp/index.js"],
       "env": { "IMHOTEP_URL": "http://127.0.0.1:4173" }
     }
@@ -42,7 +94,7 @@ Configure um servidor MCP **stdio** no agente com caminho absoluto:
 }
 ```
 
-Ferramentas: `list_agents`, `agent_heartbeat`, `claim_frame`, `release_frame`, `list_projects`, `create_project`, `describe_document`, `get_document_tree`, `get_node`, `list_pages`, `create_screen`, `apply_patch`, `lint_design`, `render_frame`, `export_code`, `get_prototype_graph`, `get_animation_timeline`, `list_assets`, `get_revision_history` e `restore_revision`. O servidor HTTP precisa estar em execução; o agente opera com todos os navegadores fechados.
+Ferramentas: `get_design_system`, `list_agents`, `agent_heartbeat`, `claim_frame`, `release_frame`, `list_projects`, `create_project`, `describe_document`, `get_document_tree`, `get_node`, `list_pages`, `create_screen`, `apply_patch`, `lint_design`, `render_frame`, `export_code`, `get_prototype_graph`, `get_animation_timeline`, `list_assets`, `get_revision_history` e `restore_revision`. O servidor HTTP precisa estar em execução; o agente opera com todos os navegadores fechados.
 
 ### Spec de tela (`create_screen`)
 
@@ -68,20 +120,21 @@ Kinds: `heading`, `text`, `button`, `input`, `card`, `image`, `divider` e `space
 Com o servidor ligado:
 
 ```bash
-npm run cli -- projects list
-npm run cli -- create 'Meu canvas'
-npm run cli -- describe ID_DO_PROJETO
-npm run cli -- agents ID_DO_PROJETO
-npm run cli -- screen ID_DO_PROJETO examples/screen-login.json
-npm run cli -- lint ID_DO_PROJETO
-npm run cli -- render ID_DO_PROJETO /tmp/tela.png ID_DO_FRAME
-npm run cli -- export ID_DO_PROJETO /tmp/prototipo.html
-npm run cli -- inspect ID_DO_PROJETO
-npm run cli -- apply ID_DO_PROJETO /tmp/operacao.json
-npm run cli -- history ID_DO_PROJETO
-npm run cli -- restore ID_DO_PROJETO REVISAO_ALVO REVISAO_ATUAL
-npm run cli -- backup create
-npm run cli -- validate examples/orbit.json
+bun run cli -- projects list
+bun run cli -- create 'Meu canvas'
+bun run cli -- describe ID_DO_PROJETO
+bun run cli -- agents ID_DO_PROJETO
+bun run cli -- screen ID_DO_PROJETO examples/screen-login.json
+bun run cli -- lint ID_DO_PROJETO
+bun run cli -- render ID_DO_PROJETO /tmp/tela.png ID_DO_FRAME
+bun run cli -- export ID_DO_PROJETO /tmp/prototipo.html
+bun run cli -- export ID_DO_PROJETO /tmp/Tela.tsx ID_DO_FRAME
+bun run cli -- inspect ID_DO_PROJETO
+bun run cli -- apply ID_DO_PROJETO /tmp/operacao.json
+bun run cli -- history ID_DO_PROJETO
+bun run cli -- restore ID_DO_PROJETO REVISAO_ALVO REVISAO_ATUAL
+bun run cli -- backup create
+bun run cli -- validate examples/orbit.json
 ```
 
 ## Várias IAs ao mesmo tempo
@@ -98,8 +151,8 @@ Para **assistir os bots trabalhando**, abra `http://127.0.0.1:4173/assistir` (ac
 Demo com três bots simultâneos (montana, codex e claude, cada um numa tela):
 
 ```bash
-npm start          # terminal 1
-npm run demo:bots  # terminal 2; imprime a URL do /assistir
+bun run start          # terminal 1
+bun run demo:bots  # terminal 2; imprime a URL do /assistir
 ```
 
 ## Dados, concorrência e acesso
@@ -111,8 +164,10 @@ npm run demo:bots  # terminal 2; imprime a URL do /assistir
 ## Verificação
 
 ```bash
-npm test
-npm audit
+bun test
+bun audit
+bunx playwright install chromium
+bun run test:canvas
 ```
 
 Os testes cobrem o núcleo transacional, CLI/MCP por subprocessos, renderização headless, exportações e as ferramentas de IA (`create_screen`, `describe_document`, `lint_design`, raiz `ai-only` sem interface servida).

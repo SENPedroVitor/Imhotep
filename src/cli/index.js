@@ -15,7 +15,9 @@ try {
   else if (command === "inspect")
     result = await request(`/api/projects/${encodeURIComponent(projectId)}`);
   else if (command === "describe" || command === "lint") {
-    const project = await request(`/api/projects/${encodeURIComponent(projectId)}`);
+    const project = await request(
+      `/api/projects/${encodeURIComponent(projectId)}`,
+    );
     result = {
       revision: project.revision,
       ...(command === "describe"
@@ -24,7 +26,9 @@ try {
     };
   } else if (command === "screen") {
     const spec = JSON.parse(await readFile(args[0], "utf8"));
-    const project = await request(`/api/projects/${encodeURIComponent(projectId)}`);
+    const project = await request(
+      `/api/projects/${encodeURIComponent(projectId)}`,
+    );
     const { frameId, operations, contentHeight } = buildScreen(
       spec,
       project.document,
@@ -65,12 +69,23 @@ try {
         author: process.env.IMHOTEP_AUTHOR || "cli",
       },
     );
+  } else if (command === "bundle") {
+    const { bundle } = await import("./bundle.js");
+    result = await bundle(
+      await request(`/api/projects/${encodeURIComponent(projectId)}`),
+      args[0],
+      args[1],
+    );
   } else if (command === "export") {
     const output = args[0];
     if (!output || !/[.](html|tsx)$/.test(output))
       throw new Error("Informe destino .html ou .tsx");
+    const query = new URLSearchParams({
+      format: output.endsWith(".tsx") ? "react" : "html",
+    });
+    if (args[1]) query.set("frame", args[1]);
     const response = await fetch(
-      `${baseUrl()}/api/projects/${encodeURIComponent(projectId)}/code?format=${output.endsWith(".tsx") ? "react" : "html"}`,
+      `${baseUrl()}/api/projects/${encodeURIComponent(projectId)}/code?${query}`,
     );
     if (!response.ok) throw new Error((await response.json()).error);
     await writeFile(output, await response.text());
@@ -98,7 +113,7 @@ try {
     result = { output };
   } else
     throw new Error(
-      "Comandos: projects list | create <nome> | describe <id> | lint <id> | agents <id> | claim <id> <frame> | release <id> <frame> | screen <id> <spec.json> | inspect <id> | apply <id> <pedido.json> | render <id> <arquivo.png|svg> [frame] | export <id> <arquivo.html|tsx> | history <id> | restore <id> <alvo> <atual> | validate <documento.json> | backup create",
+      "Comandos: projects list | create <nome> | describe <id> | lint <id> | agents <id> | claim <id> <frame> | release <id> <frame> | screen <id> <spec.json> | inspect <id> | apply <id> <pedido.json> | render <id> <arquivo.png|svg> [frame] | bundle <id> <frame> [pasta] | export <id> <arquivo.html|tsx> [frame] | history <id> | restore <id> <alvo> <atual> | validate <documento.json> | backup create",
     );
   console.log(JSON.stringify(result, null, 2));
 } catch (e) {

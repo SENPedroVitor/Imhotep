@@ -227,7 +227,9 @@ export function validateFeatures(doc) {
         assert(
           t &&
             ((key === "fill" && t.type === "color") ||
-              (key === "gap" && t.type === "number") ||
+              (["gap", "padding", "fontSize"].includes(key) &&
+                t.type === "number" &&
+                (key !== "fontSize" || (t.value >= 1 && t.value <= 1000))) ||
               (key === "text" && t.type === "string")),
           "Binding de token inválido",
         );
@@ -414,9 +416,18 @@ export function applyFeature(doc, op) {
       /^[\w-]{1,60}$/.test(op.id) && !doc.nodes.some((n) => n.id === op.id),
       "ID de instância inválido",
     );
+    if (op.parentId !== undefined)
+      assert(
+        doc.nodes.some((n) => n.id === op.parentId && n.type === "frame"),
+        "Frame pai inválido",
+      );
     const subtree = [source];
     for (let i = 0; i < subtree.length; i++)
       subtree.push(...doc.nodes.filter((n) => n.parentId === subtree[i].id));
+    assert(
+      !subtree.some((n) => n.id === op.parentId),
+      "Componente não pode conter a própria instância",
+    );
     const mapping = new Map(
       subtree.map((n, i) => [n.id, i ? `${op.id}-${i}` : op.id]),
     );
@@ -424,7 +435,7 @@ export function applyFeature(doc, op) {
       const n = structuredClone(original);
       n.id = mapping.get(original.id);
       n.parentId =
-        original === source ? undefined : mapping.get(original.parentId);
+        original === source ? op.parentId : mapping.get(original.parentId);
       n.pageId = op.pageId || source.pageId;
       n.sourceId = original.id;
       delete n.componentMain;

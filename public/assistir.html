@@ -10,19 +10,28 @@
     <header>
       <div class="brand"><span class="dot"></span> Imhotep · bots ao vivo</div>
       <div class="meta">
-        <span id="project-name">carregando…</span>
+        <select id="projects" aria-label="Projeto"></select>
+        <span id="project-name" role="status">conectando…</span>
         <span id="revision" class="pill">rev —</span>
-        <span class="pill watch">só assistindo</span>
+        <button id="less" aria-label="Reduzir">−</button>
+        <button id="fit" title="Ajustar ao espaço">Ajustar</button>
+        <button id="more" aria-label="Ampliar">+</button>
       </div>
     </header>
     <main>
       <section id="stage">
         <div id="frames"></div>
         <div id="bots"></div>
-        <p id="empty">Nenhuma tela ainda. Quando uma IA criar a primeira, ela aparece aqui.</p>
+        <p id="empty">
+          Nenhuma tela ainda. Quando uma IA criar a primeira, ela aparece aqui.
+        </p>
       </section>
       <aside>
-        <h2>Bots online</h2>
+        <h2>Componentes</h2>
+        <div id="components"></div>
+        <h2>Design System</h2>
+        <div id="tokens"></div>
+        <h2>Agentes online</h2>
         <ul id="agent-list"></ul>
         <h2>Atividade</h2>
         <ol id="feed"></ol>

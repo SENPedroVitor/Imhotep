@@ -54,7 +54,11 @@ export class AgentPresence {
     const key = `${projectId}:${frameId}`;
     const current = this.leases.get(key);
     if (current && current.agentId !== agentId)
-      return { ok: false, owner: current.agentId, expiresAt: current.expiresAt };
+      return {
+        ok: false,
+        owner: current.agentId,
+        expiresAt: current.expiresAt,
+      };
     const lease = { projectId, frameId, agentId, expiresAt: now + this.ttlMs };
     this.leases.set(key, lease);
     this.heartbeat({ agentId, projectId, frameId, status: "editando" }, now);
@@ -66,7 +70,11 @@ export class AgentPresence {
     const current = this.leases.get(key);
     if (!current) return { ok: true, released: false };
     if (current.agentId !== agentId)
-      return { ok: false, owner: current.agentId, expiresAt: current.expiresAt };
+      return {
+        ok: false,
+        owner: current.agentId,
+        expiresAt: current.expiresAt,
+      };
     this.leases.delete(key);
     return { ok: true, released: true };
   }
@@ -81,14 +89,16 @@ export function rootFrameOf(doc, nodeId) {
   const byId = new Map((doc.nodes || []).map((n) => [n.id, n]));
   let node = byId.get(nodeId);
   if (!node) return undefined;
-  while (node.parentId && byId.has(node.parentId)) node = byId.get(node.parentId);
+  while (node.parentId && byId.has(node.parentId))
+    node = byId.get(node.parentId);
   return node.type === "frame" ? node.id : undefined;
 }
 
 function descendants(doc, id) {
   const children = new Map();
   for (const n of doc.nodes || [])
-    if (n.parentId) children.set(n.parentId, [...(children.get(n.parentId) || []), n.id]);
+    if (n.parentId)
+      children.set(n.parentId, [...(children.get(n.parentId) || []), n.id]);
   const out = [];
   const queue = [id];
   while (queue.length) {
@@ -127,6 +137,7 @@ export function touchedIds(operations, doc) {
         if (op.id) touched.add(op.id);
         break;
       case "instantiate_component":
+        if (op.parentId) touched.add(op.parentId);
         if (op.id) touched.add(op.id);
         if (op.componentId) touched.add(op.componentId);
         break;
@@ -147,7 +158,15 @@ export function touchedIds(operations, doc) {
   return touched;
 }
 
-const PROJECT_FIELDS = ["name", "pages", "tokens", "interactions", "animations", "fonts", "flows"];
+const PROJECT_FIELDS = [
+  "name",
+  "pages",
+  "tokens",
+  "interactions",
+  "animations",
+  "fonts",
+  "flows",
+];
 
 // O que mudou entre a revisão base do lote e o documento atual.
 export function changedIds(base, current) {
@@ -157,8 +176,7 @@ export function changedIds(base, current) {
   for (const [id, node] of currentNodes)
     if (JSON.stringify(baseNodes.get(id)) !== JSON.stringify(node))
       changed.add(id);
-  for (const id of baseNodes.keys())
-    if (!currentNodes.has(id)) changed.add(id);
+  for (const id of baseNodes.keys()) if (!currentNodes.has(id)) changed.add(id);
   for (const field of PROJECT_FIELDS)
     if (JSON.stringify(base[field]) !== JSON.stringify(current[field]))
       changed.add(`project:${field}`);
@@ -180,6 +198,7 @@ export function assertLeaseAllows(presence, project, author, operations) {
       op.id,
       ...(op.ids || []),
       op.node?.parentId,
+      op.parentId,
       op.componentId,
     ].filter(Boolean);
     for (const id of ids) {

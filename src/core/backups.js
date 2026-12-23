@@ -1,4 +1,4 @@
-import { backup, DatabaseSync } from "node:sqlite";
+import { backup, DatabaseSync } from "./sqlite.js";
 import { mkdir, readdir, stat, readFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -34,7 +34,10 @@ export class Backups {
     const name = `imhotep-${new Date().toISOString().replace(/[^\dT]/g, "")}-${randomUUID().slice(0, 8)}.sqlite`;
     const file = join(this.directory, name);
     await backup(this.store.db, file);
-    const check = new DatabaseSync(file, { readOnly: true });
+    const check = new DatabaseSync(
+      file,
+      process.versions.bun ? { readonly: true } : { readOnly: true },
+    );
     try {
       assert(
         check.prepare("PRAGMA integrity_check").get().integrity_check === "ok",

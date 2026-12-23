@@ -1,0 +1,33 @@
+{
+  "name": "Biblioteca",
+  "tokens": [
+    { "id": "brand", "name": "Marca", "type": "color", "value": "#5145CD" },
+    { "id": "title", "name": "Título", "type": "number", "value": 28 },
+    { "id": "space", "name": "Espaçamento", "type": "number", "value": 16 },
+    { "id": "inset", "name": "Margem", "type": "number", "value": 24 }
+  ],
+  "gap": "$space",
+  "padding": "$inset",
+  "elements": [
+    { "kind": "heading", "fontSize": "$title", "text": "Minha biblioteca" },
+    {
+      "kind": "card",
+      "component": true,
+      "name": "Resumo",
+      "text": "Plano mensal\nAcesso a todos os recursos."
+    },
+    {
+      "kind": "input",
+      "component": true,
+      "name": "E-mail",
+      "text": "nome@exemplo.com"
+    },
+    {
+      "kind": "button",
+      "component": true,
+      "name": "Ação principal",
+      "fill": "$brand",
+      "text": "Continuar"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "./sqlite.js";
 import { mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { createHash } from "node:crypto";
@@ -10,6 +10,7 @@ import {
   applyOperations,
   blankDocument,
 } from "./document.js";
+import { buildScreen } from "./ai.js";
 import { rebaseCheck } from "./agents.js";
 export class Store {
   constructor(directory = process.env.IMHOTEP_DATA_DIR || "./data") {
@@ -79,9 +80,9 @@ export class Store {
       )
       .all(projectId);
   }
-  mutate(projectId, request) {
+  mutate(projectId, request, spec) {
     assert(request && typeof request === "object", "Pedido inválido");
-    const { baseRevision, operationId, author, operations, restoreRevision } =
+    let { baseRevision, operationId, author, operations, restoreRevision } =
       request;
     assert(
       Number.isInteger(baseRevision) && baseRevision >= 0,
@@ -96,12 +97,19 @@ export class Store {
       "Autor obrigatório",
     );
     assert(
-      (operations !== undefined) !== (restoreRevision !== undefined),
+      [operations, restoreRevision, spec].filter((value) => value !== undefined)
+        .length === 1,
       "Informe operações ou revisão para restaurar",
     );
     const fingerprint = createHash("sha256")
       .update(
-        JSON.stringify({ baseRevision, author, operations, restoreRevision }),
+        JSON.stringify({
+          baseRevision,
+          author,
+          operations,
+          restoreRevision,
+          spec,
+        }),
       )
       .digest("hex");
     this.db.exec("BEGIN IMMEDIATE");
@@ -128,6 +136,18 @@ export class Store {
         };
       }
       const project = this.get(projectId);
+      if (spec !== undefined) {
+        assert(
+          project.revision === baseRevision,
+          "Recarregue a revisão antes de criar a tela",
+          409,
+        );
+        try {
+          operations = buildScreen(spec, project.document).operations;
+        } catch (error) {
+          throw new AppError(error.message);
+        }
+      }
       let rebasedFrom;
       if (project.revision !== baseRevision) {
         // Rebase automático: lote antigo só entra se mexer em nós que

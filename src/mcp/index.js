@@ -2,12 +2,23 @@
 // MCP stdio adapter: newline-delimited JSON-RPC, all writes use the server API.
 import { createInterface } from "node:readline";
 import { request, baseUrl } from "../cli/client.js";
-import { describeDocument, lintDesign, buildScreen } from "../core/ai.js";
+import { describeDocument, lintDesign } from "../core/ai.js";
 const projectSchema = {
   type: "string",
   description: "ID do projeto autorizado neste servidor local",
 };
 const tools = [
+  {
+    name: "get_design_system",
+    description:
+      "Lista componentes reutilizáveis, variantes e tokens. Em create_screen use {componentId} em elements ou referências $id em fill, color, background, fontSize, gap e padding. Use apply_patch com create_component (id), instantiate_component (componentId,id,x,y) ou set_project_data (field: tokens, value: lista completa de {id,name,type: color|number|string,value}).",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: projectSchema },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+  },
   {
     name: "create_project",
     description:
@@ -95,7 +106,7 @@ const tools = [
   {
     name: "create_screen",
     description:
-      "Cria uma tela inteira a partir de spec de alto nível, sem montar nó a nó. spec: {name, width=390, height=844, background, padding=24, gap=16, elements:[{kind: heading|text|button|input|card|image|divider|spacer, text, height, fill, color, fontSize, name}]}. Card aceita 'Título\\ncorpo'. A tela entra à direita dos frames existentes. Depois renderize com render_frame, critique com lint_design e ajuste com apply_patch.",
+      "Cria uma tela inteira a partir de spec de alto nível, sem montar nó a nó. spec: {name, width=390, height=844, background, padding=24, gap=16, elements:[{kind: heading|text|button|input|card|image|divider|spacer, text, height, fill, color, fontSize, name}]}. Use get_design_system para consultar tokens e componentes. spec.tokens cria tokens novos. component:true publica button, input ou card. {componentId} reutiliza um componente. Card aceita 'Título\\ncorpo'. A tela entra à direita dos frames existentes. Depois renderize com render_frame, critique com lint_design e ajuste com apply_patch.",
     inputSchema: {
       type: "object",
       properties: {
@@ -211,7 +222,7 @@ const tools = [
   {
     name: "apply_patch",
     description:
-      "Aplica lote transacional. Exige revisão atual, autoria e ID idempotente. Operações: create_node {node}, update_node {id,changes}, delete_node {id}, rename_project {name}, boolean_nodes {ids,id,operation:unite|subtract|intersect|exclude}, normalize_path {id}, set_project_data {field:pages|tokens|interactions|animations|fonts|flows,value}, create_component {id}, instantiate_component {componentId,id,pageId,x,y}, reorder_node {id,index}, rename_page {id,name}, delete_page {id}.",
+      "Aplica lote transacional. Exige revisão atual, autoria e ID idempotente. Operações: create_node {node}, update_node {id,changes}, delete_node {id}, rename_project {name}, boolean_nodes {ids,id,operation:unite|subtract|intersect|exclude}, normalize_path {id}, set_project_data {field:pages|tokens|interactions|animations|fonts|flows,value}, create_component {id}, instantiate_component {componentId,id,parentId,pageId,x,y}, reorder_node {id,index}, rename_page {id,name}, delete_page {id}.",
     inputSchema: {
       type: "object",
       properties: {
@@ -270,6 +281,51 @@ async function call(name, args) {
     if (!(k in tool.inputSchema.properties))
       throw new Error(`Argumento inválido: ${k}`);
   const path = `/api/projects/${encodeURIComponent(args.projectId)}`;
+  const reply = (data) => ({
+    content: [{ type: "text", text: JSON.stringify(data) }],
+  });
+  const { projectId, ...body } = args;
+  if (name === "create_screen")
+    return reply(await request(path + "/screens", body));
+  if (name === "list_agents") return reply(await request(path + "/agents"));
+  const actions = new Map([
+    ["agent_heartbeat", "heartbeat"],
+    ["claim_frame", "claim"],
+    ["release_frame", "release"],
+  ]);
+  if (actions.has(name))
+    return reply(await request(path + "/agents/" + actions.get(name), body));
+  if (
+    [
+      "get_node",
+      "get_design_system",
+      "describe_document",
+      "lint_design",
+    ].includes(name)
+  ) {
+    const { document, revision } = await request(path);
+    if (name === "get_node") {
+      const node = document.nodes.find((n) => n.id === args.nodeId);
+      if (!node) throw new Error("Nó não encontrado");
+      return reply({
+        revision,
+        node,
+        children: document.nodes.filter((n) => n.parentId === node.id),
+      });
+    }
+    if (name === "get_design_system")
+      return reply({
+        revision,
+        tokens: document.tokens,
+        components: document.nodes.filter((n) => n.componentMain),
+      });
+    return reply({
+      revision,
+      ...(name === "lint_design"
+        ? lintDesign(document)
+        : describeDocument(document)),
+    });
+  }
   if (name === "create_project")
     return {
       content: [
@@ -366,7 +422,7 @@ for await (const line of lines) {
         capabilities: { tools: {} },
         serverInfo: { name: "imhotep", version: "0.6.0" },
         instructions:
-          "Imhotep é um editor de design operado só por IA: não há interface humana. Fluxo: list_projects ou create_project, describe_document para contexto, create_screen para telas novas ou apply_patch para ajustes, render_frame para olhar o resultado, lint_design para criticar e corrigir, export_code para entregar. Com várias IAs: agent_heartbeat para anunciar presença, list_agents para ver quem está onde, claim_frame para pegar uma tela e release_frame ao soltar; lotes em nós diferentes sofrem rebase automático, mesmo nó vira conflito. Toda escrita exige baseRevision atual, operationId único e author.",
+          "Imhotep é um editor de design operado só por IA: não há interface humana. Fluxo: list_projects ou create_project, get_design_system e describe_document para contexto, create_screen para telas novas ou apply_patch para ajustes, render_frame para olhar o resultado, lint_design para criticar e corrigir, export_code para entregar. Com várias IAs: agent_heartbeat para anunciar presença, list_agents para ver quem está onde, claim_frame para pegar uma tela e release_frame ao soltar; lotes em nós diferentes sofrem rebase automático, mesmo nó vira conflito. Toda escrita exige baseRevision atual, operationId único e author.",
       };
     } else if (msg.method === "ping") result = {};
     else if (msg.method === "tools/list") result = { tools };

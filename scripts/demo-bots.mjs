@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Demo: três IAs trabalhando ao mesmo tempo no mesmo projeto.
-// Suba o servidor (npm start), rode `npm run demo:bots` e assista em /assistir.
+// Suba o servidor (bun run start), rode `bun run demo:bots` e assista em /assistir.
 import { randomUUID } from "node:crypto";
 import { buildScreen } from "../src/core/ai.js";
 

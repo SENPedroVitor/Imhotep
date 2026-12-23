@@ -179,10 +179,7 @@ export async function startServer({
         if (action && req.method === "POST") {
           const b = await body();
           if (action === "heartbeat")
-            return send(
-              200,
-              presence.heartbeat({ ...b, projectId }),
-            );
+            return send(200, presence.heartbeat({ ...b, projectId }));
           assert(
             project.document.nodes.some(
               (n) => n.id === b.frameId && n.type === "frame",
@@ -198,10 +195,28 @@ export async function startServer({
         }
       }
       const match = url.pathname.match(
-        /^\/api\/projects\/([\w-]+)(?:\/(operations|history|restore|events|render))?$/,
+        /^\/api\/projects\/([\w-]+)(?:\/(operations|history|restore|events|render|screens))?$/,
       );
       if (match) {
         const [, projectId, action] = match;
+        if (action === "screens" && req.method === "POST") {
+          const { baseRevision, author, operationId, spec } = await body();
+          assert(spec && typeof spec === "object", "Informe a spec");
+          const event = store.mutate(
+            projectId,
+            { baseRevision, author, operationId },
+            spec,
+          );
+          if (!event.replayed) broadcast(event);
+          const frameId = event.document.nodes.findLast(
+            (n) => n.type === "frame" && !n.parentId,
+          ).id;
+          return send(200, {
+            frameId,
+            revision: event.revision,
+            replayed: event.replayed,
+          });
+        }
         if (!action && req.method === "GET")
           return send(200, store.get(projectId));
         if (action === "history" && req.method === "GET")

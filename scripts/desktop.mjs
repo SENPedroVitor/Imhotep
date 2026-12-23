@@ -1,0 +1,230 @@
+import { startServer } from "../src/server/index.js";
+import { seed } from "./seed.mjs";
+import { layoutDocument } from "../public/renderer.js";
+import sharp from "sharp";
+import { outlineFonts } from "../src/core/fonts.js";
+import { renderSvg } from "../public/renderer.js";
+import { bundle } from "../src/cli/bundle.js";
+import { createInterface } from "node:readline";
+import { join, resolve } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+
+const home = resolve(process.env.IMHOTEP_HOME || join(homedir(), "Imhotep"));
+const port = Number(process.env.PORT || 4173);
+const url = "http://127.0.0.1:" + port;
+const send = (value) => console.log(JSON.stringify(value));
+async function get(path) {
+  const res = await fetch(url + path, { signal: AbortSignal.timeout(10000) });
+  if (!res.ok) throw new Error("Imhotep HTTP " + res.status);
+  return res.json();
+}
+let app,
+  projectId,
+  rendered = "",
+  last = "",
+  busy = false;
+const input = createInterface({ input: process.stdin });
+input.on("close", async () => {
+  await app?.close();
+  process.exit(0);
+});
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  try {
+    const projects = await get("/api/projects");
+    const project = projects.find((p) => p.id === projectId) || projects[0];
+    if (!project) throw new Error("Nenhum projeto disponível");
+    const path = "/api/projects/" + project.id;
+    const agents = (await get(path + "/agents")).agents;
+    const stamp = JSON.stringify([
+      projects,
+      project.id,
+
+      agents.map(({ updatedAt, ...agent }) => agent),
+    ]);
+    if (last === stamp) return;
+    const key = project.id + ":" + project.revision;
+    if (key === rendered) {
+      send({ presence: true, agents, projects });
+      last = stamp;
+      return;
+    }
+    const { document, revision } = await get(path);
+    const { nodes } = layoutDocument(document);
+    const roots = nodes.filter((n) => n.type === "frame" && !n.parentId);
+    const frame =
+      roots.find((n) => nodes.some((c) => c.parentId === n.id)) || roots[0];
+    const layers = [];
+    function visit(n, root, depth, x, y) {
+      const {
+        id,
+        name,
+        type,
+        pageId,
+        width,
+        height,
+        fill,
+        fontSize,
+        fontFamily,
+        opacity,
+        radius,
+        gap,
+        padding,
+        clip,
+        layout,
+        rotation,
+        componentMain,
+        stroke,
+      } = n;
+      layers.push({
+        id,
+        name,
+        type,
+        page: root.pageId || document.pages[0]?.id,
+        root: root.id,
+        depth,
+        x: n.x,
+        y: n.y,
+        left: x + n.x,
+        top: y + n.y,
+        width,
+        height,
+        fill,
+        fontSize,
+        fontFamily,
+        opacity,
+        radius,
+        gap,
+        padding,
+        clip,
+        layout,
+        rotation,
+        componentMain,
+        stroke,
+      });
+      for (const child of nodes)
+        if (child.parentId === id)
+          visit(child, root, depth + 1, x + n.x, y + n.y);
+    }
+    for (const root of roots) visit(root, root, 0, 0, 0);
+    const history = await get(path + "/history");
+    const packet = {
+      projects,
+      project: project.id,
+      revision,
+      agents,
+      tokens: document.tokens,
+      pages: document.pages,
+      layers,
+      frame: frame?.id,
+      history: history.slice(0, 15).map(({ author, revision, summary }) => {
+        const labels = new Map([
+          ["create_node", "Criar camada"],
+          ["update_node", "Atualizar camada"],
+          ["create_component", "Publicar componente"],
+          ["instantiate_component", "Inserir instância"],
+          ["set_project_data", "Atualizar projeto"],
+          ["delete_node", "Remover camada"],
+        ]);
+        const counts = new Map();
+        for (const op of summary.split(", ")) {
+          const name = labels.get(op) || op;
+          counts.set(name, (counts.get(name) || 0) + 1);
+        }
+        return {
+          author,
+          revision,
+          summary: [...counts]
+            .map(([name, count]) => (count > 1 ? name + " × " + count : name))
+            .join("\n"),
+        };
+      }),
+    };
+    const outlined = outlineFonts(document);
+    const bound = Math.min(
+      1800,
+      Math.max(
+        128,
+        Math.floor(Math.sqrt(12000000 / Math.max(1, roots.length))),
+      ),
+    );
+    for (const root of roots) {
+      try {
+        const png = await sharp(Buffer.from(renderSvg(outlined, root.id)), {
+          limitInputPixels: 16000000,
+        })
+          .resize(bound, bound, { fit: "inside", withoutEnlargement: true })
+          .png()
+          .toBuffer();
+        send({ texture: root.id, png: png.toString("base64") });
+      } catch {
+        packet.warning = "Prévia indisponível: " + root.name;
+      }
+    }
+    send(packet);
+    rendered = key;
+    last = stamp;
+  } catch (e) {
+    last = "";
+    send({ error: e.message });
+  } finally {
+    busy = false;
+  }
+}
+try {
+  await mkdir(home, { recursive: true });
+  const card = await get("/").catch(() => null);
+  if (card?.name !== "imhotep") {
+    app = await startServer({
+      port,
+      dataDir: process.env.IMHOTEP_DATA_DIR || join(home, "data"),
+      seed: false,
+    });
+    await seed(app);
+  }
+  const config = {
+    mcpServers: {
+      imhotep: {
+        command: process.execPath,
+        args: [resolve("src/mcp/index.js")],
+        env: { IMHOTEP_URL: url },
+      },
+    },
+  };
+  await writeFile(
+    join(home, "imhotep-mcp.json"),
+    JSON.stringify(config, null, 2),
+  );
+  input.on("line", async (line) => {
+    try {
+      const msg = JSON.parse(line);
+      if (msg.export) {
+        const p = await get("/api/projects/" + encodeURIComponent(msg.project));
+        const png = await sharp(
+          Buffer.from(renderSvg(outlineFonts(p.document), msg.frame)),
+          { limitInputPixels: 16000000 },
+        )
+          .png()
+          .toBuffer();
+        const out = await bundle(p, msg.frame, join(home, "Exportacoes"));
+        await writeFile(join(out.dir, "Tela.png"), png);
+        send({ message: "Exportado em " + out.dir });
+      } else {
+        projectId = msg.project;
+        rendered = "";
+        last = "";
+        await refresh();
+      }
+    } catch (e) {
+      send({ error: e.message });
+    }
+  });
+  await refresh();
+  setInterval(refresh, 1200);
+} catch (e) {
+  send({ error: e.message });
+  process.exitCode = 1;
+  input.close();
+}
