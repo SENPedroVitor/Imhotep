@@ -99,6 +99,17 @@ test(
       project.document.nodes.find((n) => n.id === children[0].id).radius,
       19,
     );
+    const planned = await call("plan_work", {
+      projectId,
+      nodeId: next.frameId,
+      brief: "Melhorar botão",
+      operationId: "planning",
+      baseRevision: project.revision,
+      author: "Kendrick",
+    });
+    assert.equal(planned.tasks.length, 3);
+    assert.equal((await call("get_studio", { projectId })).tasks.length, 3);
+    assert.ok(await call("compare_revision", { projectId, from: 1 }));
     const out = await bundle(project, next.frameId, dir);
     assert.match(
       await readFile(join(out.dir, "tokens.css"), "utf8"),

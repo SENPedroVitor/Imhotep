@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod chrome;
+mod editor;
 use chrome::*;
 mod kendrick;
 mod web;
@@ -92,6 +93,7 @@ async fn main() {
     let mut page = Value::Null;
     let mut tab = 0;
     let mut hand = false;
+    let mut editor = editor::Editor::default();
     let mut activity = false;
     let mut zoom = 0.58_f32;
     let mut center = egui::Vec2::ZERO;
@@ -144,7 +146,10 @@ async fn main() {
                 initialized = true;
             }
             while let Ok((data, image)) = rx.try_recv() {
-                if let Some(pose) = data["pose"].as_str() {
+                if data["comparison"] == true {
+                    editor.comparison =
+                        image.map(|img| ctx.load_texture("comparison", img, Default::default()));
+                } else if let Some(pose) = data["pose"].as_str() {
                     if let Some(img) = image {
                         k.poses
                             .insert(pose.into(), ctx.load_texture(pose, img, Default::default()));
@@ -188,6 +193,12 @@ async fn main() {
                         fit = true;
                         collapsed.clear();
                     }
+                    if data["focus"].is_string() {
+                        selected = data["focus"].clone();
+                        page = layer(&data, &selected)["page"].clone();
+                        fit = true;
+                        collapsed.clear();
+                    }
                     status = format!("Rev. {}", data["revision"]);
                     note = text(&data["warning"]).into();
                     state = data;
@@ -220,6 +231,7 @@ async fn main() {
                 return;
             }
             k.chat(ctx, &state, &selected, &mut action);
+            editor.panel(ctx, &state, &selected, &mut action);
             let narrow = ctx.screen_rect().width() < 880.;
             egui::SidePanel::left("layers")
                 .frame(egui::Frame::new().fill(CLOUD).inner_margin(9))
@@ -431,6 +443,9 @@ async fn main() {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.;
                         pill(ui, |ui| {
+                            if ui.selectable_label(editor.open, "Estúdio").clicked() {
+                                editor.open = !editor.open;
+                            }
                             if icon(ui, 0, !hand, "Selecionar").clicked() {
                                 hand = false;
                             }
@@ -521,7 +536,7 @@ async fn main() {
                         }
                         focus = false;
                     }
-                    if r.dragged() {
+                    if r.dragged() && (hand || editor.drag.is_none() && !r.drag_started()) {
                         center -= r.drag_delta() / zoom;
                     }
                     if r.hovered() {
@@ -620,17 +635,16 @@ async fn main() {
                             }
                         }
                     }
-                    if r.clicked() && !hand {
-                        if let Some(pos) = r.interact_pointer_pos() {
-                            if let Some(n) = layers
-                                .iter()
-                                .rev()
-                                .find(|l| l["page"] == page && screen(l).contains(pos))
-                            {
-                                selected = n["id"].clone();
-                            }
-                        }
-                    }
+                    editor.canvas(
+                        ui,
+                        &r,
+                        &state,
+                        &mut selected,
+                        screen,
+                        zoom,
+                        hand,
+                        &mut action,
+                    );
                 });
             if activity {
                 egui::Window::new("Imhotep   /   Atividade")
@@ -739,10 +753,11 @@ fn inspector(ui: &mut egui::Ui, n: &Value) {
         section(ui, "Pilha");
         let mode = text(&n["layout"]);
         ui.horizontal(|ui| {
-            let w = (ui.available_width() - 10.) / 3.;
+            let w = (ui.available_width() - 15.) / 4.;
             for (key, label) in [
                 ("horizontal", "Linha"),
                 ("vertical", "Coluna"),
+                ("grid", "Grade"),
                 ("", "Livre"),
             ] {
                 let active = mode == key || (mode == "none" && key == "");

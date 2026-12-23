@@ -428,10 +428,20 @@ export function applyFeature(doc, op) {
     return true;
   }
   if (op.type === "instantiate_component") {
-    const source = doc.nodes.find(
+    let source = doc.nodes.find(
       (n) => n.id === op.componentId && n.componentMain,
     );
     assert(source, "Componente não encontrado");
+    if (op.variant !== undefined) {
+      const matches = doc.nodes.filter(
+        (n) =>
+          n.componentMain &&
+          n.componentSetId === source.componentSetId &&
+          n.variant === op.variant,
+      );
+      assert(matches.length === 1, "Variante ausente ou ambígua");
+      source = matches[0];
+    }
     assert(
       /^[\w-]{1,60}$/.test(op.id) && !doc.nodes.some((n) => n.id === op.id),
       "ID de instância inválido",

@@ -13,6 +13,7 @@ pub struct Web {
     waiting: bool,
     editing: bool,
     page_focus: bool,
+    pick: bool,
     last: f64,
 }
 impl Web {
@@ -21,6 +22,11 @@ impl Web {
     }
     pub fn receive(&mut self, ctx: &egui::Context, v: &Value, img: Option<egui::ColorImage>) {
         self.waiting = false;
+        if v["captured"] == true {
+            self.open = false;
+            self.pick = false;
+            return;
+        }
         self.error = text(&v["error"]).into();
         if !self.error.is_empty() {
             self.queue.clear();
@@ -81,7 +87,7 @@ impl Web {
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut self.address)
                         .hint_text("Endereço https://")
-                        .desired_width((ui.available_width() - 235.).max(120.))
+                        .desired_width((ui.available_width() - 336.).max(120.))
                         .margin(egui::vec2(12., 7.)),
                 );
                 self.editing = r.has_focus();
@@ -96,6 +102,7 @@ impl Web {
                 if ui.button("Ver protótipo").clicked() {
                     self.preview(state, node)
                 }
+                if ui.selectable_label(self.pick,"Capturar").on_hover_text("Clique num elemento para importar suas camadas").clicked(){self.pick=!self.pick;}
                 if ui.button("Fechar").clicked() {
                     *action = Some(json!({"web":true,"cmd":"close"}));
                     let base = self.base.clone();
@@ -125,7 +132,10 @@ impl Web {
                 if let Some(pos) = response.hover_pos() {
                     let p = (pos - rect.min) * tex.size_vec2() / rect.size();
                     let dy = -ui.input(|i| i.raw_scroll_delta.y);
-                    if response.clicked() {
+                    if self.pick{ctx.set_cursor_icon(egui::CursorIcon::Crosshair);}
+                    if response.clicked() && self.pick{
+                    self.pick=false;self.queue.push_back(json!({"cmd":"capture","x":p.x,"y":p.y,"project":state["project"],"page":node["page"]}));
+                    }else if response.clicked() {
                         self.page_focus = true;
                         self.queue.push_back(json!({"cmd":"click","x":p.x,"y":p.y}));
                     }

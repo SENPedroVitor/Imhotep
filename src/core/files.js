@@ -78,6 +78,10 @@ export function importLibrary(source, target) {
     if (size === ids.size) break;
   }
   const map = new Map([...ids].map((old) => [old, id()]));
+  const sets = new Map();
+  for (const n of nodes)
+    if (n.componentSetId && !sets.has(n.componentSetId))
+      sets.set(n.componentSetId, map.get(n.componentSetId) || id());
   const tokens = [...target.tokens];
   for (const t of source.tokens) {
     const old = tokens.find((o) => o.id === t.id);
@@ -96,6 +100,8 @@ export function importLibrary(source, target) {
       if (map.has(n[k])) node[k] = map.get(n[k]);
       else delete node[k];
     }
+    if (sets.has(n.componentSetId))
+      node.componentSetId = sets.get(n.componentSetId);
     if (!node.parentId) {
       node.x = x;
       node.y = 0;

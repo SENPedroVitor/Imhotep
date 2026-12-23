@@ -20,6 +20,9 @@ for (const entry of [
   "scripts/desktop.mjs",
   "scripts/browser.mjs",
   "scripts/seed.mjs",
+  "scripts/prepare-pr.mjs",
+  "examples/annotate.mjs",
+  "integrations/vscode",
 ]) {
   await cp(entry, join(engine, entry), { recursive: true });
 }
@@ -43,4 +46,5 @@ if (!ext)
 await copyFile("desktop/README.md", join(dest, "LEIA-ME.md"));
 await copyFile("THIRD_PARTY_NOTICES.md", join(dest, "THIRD_PARTY_NOTICES.md"));
 await copyFile("desktop/BUN-LICENSE.md", join(dest, "BUN-LICENSE.md"));
+await copyFile("ESTUDIO.md", join(dest, "ESTUDIO.md"));
 console.log(dest);

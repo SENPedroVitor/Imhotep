@@ -1,6 +1,6 @@
 # Imhotep Studio Desktop
 
-Extraia o pacote inteiro e mantenha a pasta engine ao lado do executável. A janela é nativa em Rust com egui e Macroquad. O motor local usa o Bun incluído no pacote. O canvas é de acompanhamento. A criação e a edição são feitas por agentes via MCP ou pela CLI.
+Extraia o pacote inteiro e mantenha a pasta engine ao lado do executável. A janela é nativa em Rust com egui e Macroquad. O motor local usa o Bun incluído no pacote. O canvas permite edição manual e mostra as mudanças dos agentes ao vivo.
 
 - Windows x64 — abra Imhotep.exe. A compilação não tem assinatura digital.
 - Linux x64 — execute `./Imhotep`. Se necessário, use `chmod +x Imhotep engine/bun`. Requer ambiente gráfico X11 ou XWayland, OpenGL e glibc recente. Testado no Debian 13.
@@ -40,3 +40,11 @@ bun run desktop
 ```
 
 Para empacotar para a máquina atual, use `cargo build --release --locked --manifest-path desktop/Cargo.toml` e `bun run package:desktop`. O resultado aparece em artifacts. O empacotador aceita também três argumentos para compilação cruzada, na ordem plataforma (linux ou win32), caminho do binário Rust e caminho do Bun para o destino.
+
+## Estúdio
+
+Selecione uma camada e arraste para mover. Arraste a alça inferior direita para redimensionar. Shift permite selecionar camadas do mesmo pai. As setas movem em passos de um pixel e Shift amplia o passo para dez. Em fluxos automáticos, a posição dos filhos segue o layout do pai.
+
+Abra Estúdio para criar telas, editar a seleção, alinhar camadas, ativar réguas, mudar o layout ou aplicar um tema já definido. Em Arquivo, salve em Design ou informe o caminho completo para abrir uma cópia. Salvar novamente substitui o arquivo do mesmo projeto. Equipe reúne comentários, planejamento e aprovação. Revisões compara a tela com o histórico.
+
+No navegador integrado, use Capturar e clique em um elemento. Confira o resultado antes de compartilhar, pois o texto visível pode conter dados privados. O navegador precisa de Chrome, Chromium ou Edge instalado. Leia ESTUDIO.md para usar a CLI dentro de engine com ./bun no Linux ou .\bun.exe no Windows.

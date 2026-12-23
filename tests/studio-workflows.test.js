@@ -110,3 +110,30 @@ test("Figma JSON, Grid e JSX estático", async () => {
     /font-size:17px/,
   );
 });
+
+test("instância escolhe a variante do mesmo conjunto", () => {
+  const doc = blankDocument("Botões");
+  const a = doc.nodes[0];
+  const { nodes } = applyOperations(doc, [
+    { type: "create_node", node: { ...a, id: "secondary", fill: "#abcabc" } },
+    {
+      type: "create_component",
+      id: a.id,
+      setId: "buttons",
+      variant: "primary",
+    },
+    {
+      type: "create_component",
+      id: "secondary",
+      setId: "buttons",
+      variant: "subtle",
+    },
+    {
+      type: "instantiate_component",
+      id: "example",
+      componentId: a.id,
+      variant: "subtle",
+    },
+  ]);
+  assert.equal(nodes.find((n) => n.id === "example").componentId, "secondary");
+});

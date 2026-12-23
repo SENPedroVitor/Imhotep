@@ -22,6 +22,8 @@ export const commands = [
   "figma",
   "import",
   "scan",
+  "plugin",
+  "work",
   "dev",
   "review",
 ];
@@ -52,6 +54,13 @@ export async function run(command, key, args) {
   if (command === "scan") return (await import("../core/source.js")).scan(key);
   const path = "/api/projects/" + encodeURIComponent(key);
   const { document, revision } = await request(path);
+  if (command === "work")
+    return (await import("./worker.js")).work(
+      path,
+      { document, revision },
+      first,
+      second,
+    );
   if (command === "save") return saveDocument(document, first);
   if (command === "studio") return { revision, ...document.studio };
   if (command === "review")
@@ -70,6 +79,16 @@ export async function run(command, key, args) {
     };
   }
   let operations;
+  if (command === "plugin") {
+    const { pathToFileURL } = await import("node:url");
+    const plugin = await import(pathToFileURL(first).href);
+    operations = await plugin.default(
+      structuredClone(document),
+      second ? JSON.parse(second) : {},
+    );
+    if (!Array.isArray(operations) || !operations.length)
+      throw Error("O plugin deve retornar operações");
+  }
   if (command === "library")
     operations = importLibrary(await loadDocument(first), document);
   if (command === "op") {

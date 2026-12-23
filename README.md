@@ -1,6 +1,6 @@
 # Imhotep
 
-Editor de design **operado só por IA**. O agente desenha via MCP ou CLI. Você acompanha no canvas ao vivo e baixa as telas ou os componentes.
+Editor de design para pessoas e agentes. Edite pelo aplicativo nativo, acompanhe pelo navegador ou conecte agentes via MCP. Consulte o [guia do Estúdio](ESTUDIO.md) para importar, automatizar e versionar projetos.
 
 O núcleo é headless: documento validado em SQLite, revisão com concorrência otimista, operações transacionais e idempotentes com autoria, renderização SVG/PNG sem navegador e exportação para HTML, React/TSX e Tailwind/TSX.
 
@@ -17,7 +17,7 @@ bun install --frozen-lockfile
 bun run studio
 ```
 
-Abra [o canvas local](http://127.0.0.1:4173/assistir) ou use o link impresso no terminal. Com o banco vazio, o estúdio cria uma biblioteca e uma tela de assinatura que reutiliza os três componentes da biblioteca. Nas próximas execuções, abre o projeto mais recente. O canvas permite trocar de projeto, mudar o zoom e baixar PNG, HTML, React ou Tailwind. A edição continua com os agentes.
+Abra [o canvas local](http://127.0.0.1:4173/assistir) ou use o link impresso no terminal. Com o banco vazio, o estúdio cria uma biblioteca e uma tela de assinatura que reutiliza os três componentes da biblioteca. Nas próximas execuções, abre o projeto mais recente. O canvas permite trocar de projeto, mudar o zoom e baixar PNG, HTML, React ou Tailwind. A edição ocorre no aplicativo, pela CLI ou via MCP.
 
 ### Conectar o Codex ou Claude Code
 

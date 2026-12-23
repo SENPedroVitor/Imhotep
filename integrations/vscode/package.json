@@ -1,0 +1,30 @@
+{
+  "name": "imhotep-studio",
+  "publisher": "imhotep",
+  "version": "0.1.0",
+  "displayName": "Imhotep Studio",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./extension.cjs",
+  "contributes": {
+    "commands": [
+      {
+        "command": "imhotep.open",
+        "title": "Imhotep: Abrir .imhotep como cópia"
+      },
+      {
+        "command": "imhotep.save",
+        "title": "Imhotep: Salvar projeto local"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "imhotep.open",
+          "when": "resourceExtname == .imhotep"
+        }
+      ]
+    }
+  }
+}

@@ -1,3 +1,6 @@
+import { saveDocument, loadDocument } from "../src/core/files.js";
+import { plan } from "../src/core/studio.js";
+import { lintDesign } from "../src/core/ai.js";
 import { BrowserTab } from "./browser.mjs";
 const browser = new BrowserTab();
 let webQueue = Promise.resolve();
@@ -22,6 +25,7 @@ async function get(path) {
   if (!res.ok) throw new Error("Imhotep HTTP " + res.status);
   return res.json();
 }
+let requestedFocus;
 let app,
   projectId,
   rendered = "",
@@ -33,6 +37,31 @@ input.on("close", async () => {
   await app?.close();
   process.exit(0);
 });
+async function mutate(project, baseRevision, operations) {
+  const res = await fetch(
+    url + "/api/projects/" + encodeURIComponent(project) + "/operations",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseRevision,
+        operations,
+        author: process.env.IMHOTEP_AUTHOR || "desktop",
+        operationId: crypto.randomUUID(),
+      }),
+    },
+  );
+  const data = await res.json();
+  if (!res.ok) throw Error(data.error);
+  const root = operations.find(
+    (o) =>
+      o.type === "create_node" && o.node?.type === "frame" && !o.node.parentId,
+  );
+  if (root) requestedFocus = { project, id: root.node.id };
+  last = "";
+  await refresh();
+  return data;
+}
 async function refresh() {
   if (busy) return;
   busy = true;
@@ -118,6 +147,11 @@ async function refresh() {
         rotation,
         componentMain,
         stroke,
+        tokenBindings: n.tokenBindings || {},
+        parentId: n.parentId,
+        columns: n.columns,
+        content: n.text,
+        variant: n.variant,
       });
       for (const child of nodes)
         if (child.parentId === id)
@@ -126,6 +160,8 @@ async function refresh() {
     for (const root of roots) visit(root, root, 0, 0, 0);
     const history = await get(path + "/history");
     const packet = {
+      studio: document.studio || {},
+      lint: lintDesign(document).counts,
       session: summary,
       projects,
       project: project.id,
@@ -178,6 +214,13 @@ async function refresh() {
       } catch {
         packet.warning = "Prévia indisponível: " + root.name;
       }
+    }
+    if (
+      requestedFocus?.project === project.id &&
+      roots.some((n) => n.id === requestedFocus.id)
+    ) {
+      packet.focus = requestedFocus.id;
+      requestedFocus = undefined;
     }
     send(packet);
     rendered = key;
@@ -235,6 +278,23 @@ try {
   input.on("line", async (line) => {
     try {
       const msg = JSON.parse(line);
+      if (msg.web && msg.cmd === "capture") {
+        try {
+          const { capture } = await import("../src/core/source.js");
+          const path = "/api/projects/" + encodeURIComponent(msg.project);
+          const p = await get(path);
+          const operations = await capture(browser.page, p.document, {
+            x: msg.x,
+            y: msg.y,
+            pageId: msg.page,
+          });
+          await mutate(msg.project, p.revision, operations);
+          send({ web: true, captured: true });
+        } catch (e) {
+          send({ web: true, error: e.message });
+        }
+        return;
+      }
       if (msg.web) {
         webQueue = webQueue
           .then(async () => {
@@ -266,6 +326,85 @@ try {
         });
         last = "";
         await refresh();
+        return;
+      }
+      if (msg.studio) {
+        const path = "/api/projects/" + encodeURIComponent(msg.project);
+        if (msg.studio === "save") {
+          const p = await get(path);
+          const file = join(home, "Design", msg.project + ".imhotep");
+          await saveDocument(p.document, file);
+          send({ message: "Salvo em " + file });
+        } else if (msg.studio === "load") {
+          if (!msg.file.endsWith(".imhotep"))
+            throw Error("Selecione um arquivo .imhotep");
+          const document = await loadDocument(msg.file);
+          const res = await fetch(url + "/api/projects", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: document.name, document }),
+          });
+          const copy = await res.json();
+          if (!res.ok) throw Error(copy.error);
+          projectId = copy.id;
+          last = "";
+          await refresh();
+        } else if (msg.studio === "compare") {
+          const res = await fetch(
+            url +
+              path +
+              "/compare?format=png&from=" +
+              Number(msg.from) +
+              "&frame=" +
+              encodeURIComponent(msg.node),
+          );
+          if (!res.ok) throw Error("Comparação indisponível");
+          send({
+            comparison: true,
+            png: Buffer.from(await res.arrayBuffer()).toString("base64"),
+          });
+        } else if (msg.studio === "plan") {
+          await mutate(
+            msg.project,
+            msg.revision,
+            plan(msg.node, msg.text, crypto.randomUUID()),
+          );
+        } else if (msg.studio === "comment") {
+          await mutate(msg.project, msg.revision, [
+            {
+              type: "comment",
+              id: crypto.randomUUID(),
+              nodeId: msg.node,
+              text: msg.text,
+            },
+          ]);
+        } else if (msg.studio === "add") {
+          const p = await get(path);
+          const node = {
+            id: crypto.randomUUID(),
+            type: "frame",
+            name: "Nova tela",
+            x:
+              Math.max(
+                0,
+                ...p.document.nodes
+                  .filter((n) => !n.parentId)
+                  .map((n) => n.x + n.width),
+              ) + 64,
+            y: 0,
+            width: 390,
+            height: 844,
+            fill: "#FFFFFF",
+            pageId: msg.page || p.document.pages[0].id,
+          };
+          await mutate(msg.project, msg.revision, [
+            { type: "create_node", node },
+          ]);
+        }
+        return;
+      }
+      if (msg.operations) {
+        await mutate(msg.project, msg.revision, msg.operations);
         return;
       }
       if (msg.export) {
