@@ -1631,19 +1631,24 @@ impl StudioApp {
                 p.text_secondary
             }
         };
+        let rail_sep = || {
+            container(rule::horizontal(1).style(subtle_rule_style(p)))
+                .width(Length::Fixed(22.0))
+                .padding([2, 0])
+        };
         let rail = container(
             column![
                 tool_btn(CanvasTool::Select, icons::cursor(15.0, ic(CanvasTool::Select)).into()),
                 tool_btn(CanvasTool::Frame, icons::frame(15.0, ic(CanvasTool::Frame)).into()),
                 tool_btn(CanvasTool::Hand, icons::hand(15.0, ic(CanvasTool::Hand)).into()),
-                rule::horizontal(1).style(subtle_rule_style(p)),
+                rail_sep(),
                 tool_btn(CanvasTool::Rectangle, icons::rect(15.0, ic(CanvasTool::Rectangle)).into()),
                 tool_btn(CanvasTool::Ellipse, icons::ellipse(15.0, ic(CanvasTool::Ellipse)).into()),
                 tool_btn(CanvasTool::Line, icons::line(15.0, ic(CanvasTool::Line)).into()),
                 tool_btn(CanvasTool::Arrow, icons::arrow(15.0, ic(CanvasTool::Arrow)).into()),
                 tool_btn(CanvasTool::Polygon, icons::polygon(15.0, ic(CanvasTool::Polygon)).into()),
                 tool_btn(CanvasTool::Star, icons::star(15.0, ic(CanvasTool::Star)).into()),
-                rule::horizontal(1).style(subtle_rule_style(p)),
+                rail_sep(),
                 tool_btn(CanvasTool::Pen, icons::pen(15.0, ic(CanvasTool::Pen)).into()),
                 tool_btn(CanvasTool::Text, icons::text_tool(15.0, ic(CanvasTool::Text)).into()),
                 tool_btn(CanvasTool::Comment, icons::comment(15.0, ic(CanvasTool::Comment)).into()),
@@ -1651,6 +1656,7 @@ impl StudioApp {
             .spacing(3)
             .align_x(Alignment::Center),
         )
+        .width(Length::Fixed(38.0))
         .padding(4)
         .style(floating_rail_style(p));
 

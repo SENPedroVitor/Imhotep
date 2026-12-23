@@ -3,7 +3,7 @@ use iced::{Color, Length};
 
 fn svg_icon<'a>(path_body: &'static str, size: f32, color: Color) -> svg::Svg<'a> {
     let markup = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{path_body}</svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">{path_body}</svg>"#
     );
     let handle = svg::Handle::from_memory(markup.into_bytes());
     svg(handle)
