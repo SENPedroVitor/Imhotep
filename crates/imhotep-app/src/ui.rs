@@ -6,35 +6,39 @@ use std::time::Duration;
 
 use iced::keyboard::{self, key::Named, Key, Modifiers};
 use iced::widget::{
-    button, checkbox, column, container, row, rule, scrollable, slider, space, text,
+    button, checkbox, column, container, row, rule, scrollable, slider, space, stack, text,
     text_input, Column, Row,
 };
-use iced::{Alignment, Element, Length, Subscription, Task, Theme};
-use imhotep_canvas::{
-    design_canvas, Camera, CanvasEvent, CanvasProps, CanvasTool, StudioMode,
-};
+use iced::{Alignment, Element, Length, Padding, Subscription, Task, Theme};
+use imhotep_canvas::{design_canvas, Camera, CanvasEvent, CanvasProps, CanvasTool, StudioMode};
 use imhotep_core::geometry::BooleanKind;
 use imhotep_core::prototype::PrototypeSession;
 use imhotep_core::{
-    apply_operations, lint_design, new_id, ActionType, BlendMode, Document, Effect,
-    GradientStop, HistoryStack, HorizontalConstraint, Interaction, LayoutMode, Node, NodeType,
-    Operation, Paint, TriggerType, VerticalConstraint,
+    apply_operations, lint_design, new_id, ActionType, BlendMode, Document, Effect, GradientStop,
+    HistoryStack, HorizontalConstraint, Interaction, LayoutMode, Node, NodeType, Operation, Paint,
+    TriggerType, VerticalConstraint,
 };
 use imhotep_export::{
     export_code, node_css, node_react_snippet, node_tailwind_classes, render_png_scaled,
     render_svg, CodeFormat,
 };
 use imhotep_layout::{compute_layout, ComputedRect};
-use imhotep_storage::{save_imhotep, ProjectMeta, SqliteStore};
+use imhotep_storage::{save_imhotep, ProjectMeta, RevisionEntry, SqliteStore};
 use serde_json::{json, Map};
 
-use crate::theme::{floating_bar_style, panel_style, tool_button_style};
+use crate::icons;
+use crate::theme::{
+    agent_drawer_style, danger_ghost_style, field_box_style, flat_input_style, floating_rail_style,
+    hairline_rule_style, header_style, icon_button_style, layer_row_style, pill_button_style,
+    segmented_item_style, segmented_track_style, sidebar_style, subtle_rule_style, swatch_style,
+    tab_style, Palette,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SidebarTab {
-    Layers,
-    Assets,
-    Tokens,
+    Design,
+    Components,
+    Theme,
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +56,7 @@ enum Message {
     ToggleGrid,
     ToggleRulers,
     ToggleSnap,
+    ToggleAgentDrawer,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -69,6 +74,7 @@ enum Message {
     EditStroke(String),
     EditStrokeWidth(String),
     EditRadius(String),
+    EditRadiusSlider(f32),
     EditOpacity(f32),
     EditText(String),
     EditFontSize(String),
@@ -121,6 +127,7 @@ enum AlignAxis {
 struct StudioApp {
     data_dir: PathBuf,
     projects: Vec<ProjectMeta>,
+    revisions: Vec<RevisionEntry>,
     project_id: String,
     revision: i64,
     document: Arc<Document>,
@@ -137,6 +144,7 @@ struct StudioApp {
     show_grid: bool,
     show_rulers: bool,
     snap_to_grid: bool,
+    agent_drawer_open: bool,
     inline_editing: Option<String>,
     vector_editing: Option<String>,
     alt_pressed: bool,
@@ -170,7 +178,7 @@ pub fn run_studio(data_dir: PathBuf) -> iced::Result {
         StudioApp::update,
         StudioApp::view,
     )
-    .title(|app: &StudioApp| format!("Imhotep Studio — {} (rev {})", app.document.name, app.revision))
+    .title(|app: &StudioApp| format!("Imhotep — {}", app.document.name))
     .theme(|app: &StudioApp| {
         if app.dark_mode {
             Theme::Dark
@@ -190,6 +198,7 @@ impl StudioApp {
             .ensure_default_project()
             .expect("Falha ao inicializar projeto padrão");
         let projects = store.list().unwrap_or_default();
+        let revisions = store.history(&rec.id).unwrap_or_default();
         let active_page = rec
             .document
             .pages
@@ -197,25 +206,41 @@ impl StudioApp {
             .map(|p| p.id.clone())
             .unwrap_or_else(|| "page-1".into());
         let layout = Arc::new(compute_layout(&rec.document));
+        let mut selected = HashSet::new();
+        if let Some(first_frame) = rec
+            .document
+            .nodes
+            .iter()
+            .find(|n| n.node_type == NodeType::Frame && n.parent_id.is_none())
+        {
+            selected.insert(first_frame.id.clone());
+        }
+
         let mut app = Self {
             data_dir,
             projects,
+            revisions,
             project_id: rec.id,
             revision: rec.revision,
             document: Arc::new(rec.document),
             layout,
             history: HistoryStack::default(),
             active_page,
-            selected: HashSet::new(),
+            selected,
             hovered: None,
             tool: CanvasTool::Select,
             mode: StudioMode::Design,
-            sidebar_tab: SidebarTab::Layers,
-            camera: Camera::default(),
-            dark_mode: true,
-            show_grid: true,
-            show_rulers: true,
+            sidebar_tab: SidebarTab::Design,
+            camera: Camera {
+                offset_x: 72.0,
+                offset_y: 48.0,
+                zoom: 0.72,
+            },
+            dark_mode: false, // Paper alabaster light-first editorial theme
+            show_grid: false,
+            show_rulers: false,
             snap_to_grid: true,
+            agent_drawer_open: false,
             inline_editing: None,
             vector_editing: None,
             alt_pressed: false,
@@ -238,7 +263,7 @@ impl StudioApp {
             motion_playing: false,
             motion_time_ms: 0.0,
             proto_preview: None,
-            status: "Pronto — GPU Vello + Motor Rust + MCP SQLite".into(),
+            status: "MCP Ready".into(),
         };
         app.sync_inspector();
         (app, Task::none())
@@ -265,7 +290,8 @@ impl StudioApp {
             {
                 self.revision = saved.revision;
                 self.projects = store.list().unwrap_or_default();
-                self.status = format!("{summary} (rev {})", self.revision);
+                self.revisions = store.history(&self.project_id).unwrap_or_default();
+                self.status = summary.to_string();
             }
         }
         self.sync_inspector();
@@ -317,7 +343,7 @@ impl StudioApp {
         };
         let mut changes = Map::new();
         changes.insert(key.into(), value);
-        self.apply_ops(&[Operation::UpdateNode { id, changes }], &format!("Editar {key}"));
+        self.apply_ops(&[Operation::UpdateNode { id, changes }], &format!("Update {key}"));
     }
 
     fn update(&mut self, msg: Message) -> Task<Message> {
@@ -346,9 +372,9 @@ impl StudioApp {
                 self.apply_ops(
                     &[Operation::AddPage {
                         id: pid.clone(),
-                        name: format!("Página {idx}"),
+                        name: format!("Page {idx}"),
                     }],
-                    "Nova página",
+                    "Add page",
                 );
                 self.active_page = pid;
             }
@@ -362,20 +388,21 @@ impl StudioApp {
                 if let Some(n) = self.document.node(&id) {
                     let mut c = Map::new();
                     c.insert("visible".into(), json!(!n.visible));
-                    self.apply_ops(&[Operation::UpdateNode { id, changes: c }], "Visibilidade");
+                    self.apply_ops(&[Operation::UpdateNode { id, changes: c }], "Toggle visibility");
                 }
             }
             Message::ToggleLock(id) => {
                 if let Some(n) = self.document.node(&id) {
                     let mut c = Map::new();
                     c.insert("locked".into(), json!(!n.locked));
-                    self.apply_ops(&[Operation::UpdateNode { id, changes: c }], "Bloqueio");
+                    self.apply_ops(&[Operation::UpdateNode { id, changes: c }], "Toggle lock");
                 }
             }
             Message::ToggleDarkTheme => self.dark_mode = !self.dark_mode,
             Message::ToggleGrid => self.show_grid = !self.show_grid,
             Message::ToggleRulers => self.show_rulers = !self.show_rulers,
             Message::ToggleSnap => self.snap_to_grid = !self.snap_to_grid,
+            Message::ToggleAgentDrawer => self.agent_drawer_open = !self.agent_drawer_open,
             Message::ZoomIn => self.camera.zoom = (self.camera.zoom * 1.2).min(16.0),
             Message::ZoomOut => self.camera.zoom = (self.camera.zoom / 1.2).max(0.08),
             Message::ZoomFit => {
@@ -396,7 +423,7 @@ impl StudioApp {
                     }
                 }
                 if min_x.is_finite() {
-                    self.camera.fit_bounds(min_x, min_y, max_x, max_y, 920.0, 740.0);
+                    self.camera.fit_bounds(min_x, min_y, max_x, max_y, 900.0, 740.0);
                 }
             }
             Message::Undo => {
@@ -404,7 +431,7 @@ impl StudioApp {
                     self.layout = Arc::new(compute_layout(&prev));
                     self.document = Arc::new(prev);
                     self.sync_inspector();
-                    self.status = "Desfeito (Undo)".into();
+                    self.status = "Undo".into();
                 }
             }
             Message::Redo => {
@@ -412,7 +439,7 @@ impl StudioApp {
                     self.layout = Arc::new(compute_layout(&next));
                     self.document = Arc::new(next);
                     self.sync_inspector();
-                    self.status = "Refeito (Redo)".into();
+                    self.status = "Redo".into();
                 }
             }
             Message::DeleteSelected => {
@@ -423,7 +450,7 @@ impl StudioApp {
                         .map(|id| Operation::DeleteNode { id: id.clone() })
                         .collect();
                     self.selected.clear();
-                    self.apply_ops(&ops, "Remover seleção");
+                    self.apply_ops(&ops, "Delete selection");
                 }
             }
             Message::BooleanOp(kind) => {
@@ -437,7 +464,7 @@ impl StudioApp {
                             id: Some(new_nid.clone()),
                             keep_originals: false,
                         }],
-                        &format!("Booleana {kind:?}"),
+                        &format!("Boolean {kind:?}"),
                     );
                     self.selected.clear();
                     self.selected.insert(new_nid);
@@ -500,13 +527,13 @@ impl StudioApp {
                             }
                             ops.push(Operation::UpdateNode { id, changes: c });
                         }
-                        self.apply_ops(&ops, "Alinhar camadas");
+                        self.apply_ops(&ops, "Align layers");
                     }
                 }
             }
             Message::CreateComponent => {
                 if let Some(id) = self.selected.iter().next().cloned() {
-                    self.apply_ops(&[Operation::CreateComponent { id }], "Criar componente");
+                    self.apply_ops(&[Operation::CreateComponent { id }], "Create component");
                 }
             }
             Message::InstantiateComponent(cid) => {
@@ -520,14 +547,14 @@ impl StudioApp {
                         parent_id: None,
                         page_id: Some(self.active_page.clone()),
                     }],
-                    "Instanciar componente",
+                    "Insert component",
                 );
                 self.selected.clear();
                 self.selected.insert(id);
                 self.sync_inspector();
             }
             Message::ApplyThemeMode(mode_id) => {
-                self.apply_ops(&[Operation::UseTheme { id: mode_id }], "Trocar tema");
+                self.apply_ops(&[Operation::UseTheme { id: mode_id }], "Switch theme");
             }
             Message::EditName(v) => {
                 self.insp_name = v.clone();
@@ -556,6 +583,11 @@ impl StudioApp {
                 if let Ok(n) = v.parse::<f64>() {
                     self.update_selected_field("radius", json!(n.clamp(0.0, 500.0)));
                 }
+            }
+            Message::EditRadiusSlider(v) => {
+                let r = v.round();
+                self.insp_radius = format!("{r:.0}");
+                self.update_selected_field("radius", json!(r as f64));
             }
             Message::EditOpacity(v) => {
                 self.update_selected_field("opacity", json!(v as f64));
@@ -630,11 +662,11 @@ impl StudioApp {
                     stops: vec![
                         GradientStop {
                             offset: 0.0,
-                            color: "#565BFF".into(),
+                            color: "#1D6CF2".into(),
                         },
                         GradientStop {
                             offset: 1.0,
-                            color: "#EC4899".into(),
+                            color: "#7C3AED".into(),
                         },
                     ],
                     opacity: 1.0,
@@ -648,7 +680,7 @@ impl StudioApp {
                     y: 12.0,
                     blur: 28.0,
                     spread: 0.0,
-                    color: "#0F172A33".into(),
+                    color: "#0F172A24".into(),
                     visible: true,
                 }];
                 self.update_selected_field("effects", serde_json::to_value(eff).unwrap());
@@ -692,7 +724,7 @@ impl StudioApp {
                             text: text_val,
                             author: Some("pedro".into()),
                         }],
-                        "Novo comentário",
+                        "Add comment",
                     );
                 }
             }
@@ -722,14 +754,14 @@ impl StudioApp {
                 if self.motion_playing {
                     self.motion_time_ms = (self.motion_time_ms + 16.0) % 2000.0;
                 } else if let Ok(store) = SqliteStore::open(&self.data_dir) {
-                    // Live sync with external MCP/CLI agents!
                     if let Ok(rec) = store.get(&self.project_id) {
                         if rec.revision > self.revision {
                             self.revision = rec.revision;
                             self.layout = Arc::new(compute_layout(&rec.document));
                             self.document = Arc::new(rec.document);
+                            self.revisions = store.history(&self.project_id).unwrap_or_default();
                             self.sync_inspector();
-                            self.status = format!("Atualizado ao vivo (rev {})", self.revision);
+                            self.status = format!("Live MCP sync · rev {}", self.revision);
                         }
                     }
                 }
@@ -738,8 +770,8 @@ impl StudioApp {
                 let out_dir = self.data_dir.join("exports");
                 let path = out_dir.join(format!("{}.imhotep", self.document.name.replace(' ', "_")));
                 match save_imhotep(&self.document, &path) {
-                    Ok(()) => self.status = format!("Salvo em {}", path.display()),
-                    Err(e) => self.status = format!("Erro ao salvar: {e}"),
+                    Ok(()) => self.status = format!("Saved {}", path.display()),
+                    Err(e) => self.status = format!("Save error: {e}"),
                 }
             }
             Message::ExportAsset(kind) => {
@@ -783,11 +815,11 @@ impl StudioApp {
                             let p = out_dir.join("DesignTailwind.tsx");
                             fs::write(&p, s).map(|_| p).map_err(|e| e.to_string())
                         }),
-                    _ => Err("Formato desconhecido".into()),
+                    _ => Err("Unknown format".into()),
                 };
                 match res {
-                    Ok(p) => self.status = format!("Exportado: {}", p.display()),
-                    Err(e) => self.status = format!("Erro ao exportar: {e}"),
+                    Ok(p) => self.status = format!("Exported {}", p.display()),
+                    Err(e) => self.status = format!("Export error: {e}"),
                 }
             }
             Message::SwitchProject(pid) => {
@@ -795,6 +827,7 @@ impl StudioApp {
                     if let Ok(rec) = store.get(&pid) {
                         self.project_id = rec.id;
                         self.revision = rec.revision;
+                        self.revisions = store.history(&self.project_id).unwrap_or_default();
                         self.active_page = rec
                             .document
                             .pages
@@ -811,11 +844,12 @@ impl StudioApp {
             }
             Message::NewProject => {
                 if let Ok(store) = SqliteStore::open(&self.data_dir) {
-                    let name = format!("Projeto {}", self.projects.len() + 1);
+                    let name = format!("Untitled {}", self.projects.len() + 1);
                     if let Ok(rec) = store.create(&name, None) {
                         self.projects = store.list().unwrap_or_default();
                         self.project_id = rec.id;
                         self.revision = rec.revision;
+                        self.revisions = store.history(&self.project_id).unwrap_or_default();
                         self.layout = Arc::new(compute_layout(&rec.document));
                         self.document = Arc::new(rec.document);
                         self.selected.clear();
@@ -887,7 +921,7 @@ impl StudioApp {
             }
         }
         if !ops.is_empty() {
-            self.apply_ops(&ops, "Mover com setas");
+            self.apply_ops(&ops, "Nudge layers");
         }
     }
 
@@ -917,7 +951,7 @@ impl StudioApp {
                     ops.push(Operation::UpdateNode { id, changes: c });
                 }
                 if commit {
-                    self.apply_ops(&ops, "Mover camadas");
+                    self.apply_ops(&ops, "Move layers");
                 } else if let Ok(next) = apply_operations(&self.document, &ops) {
                     self.preview_document(next);
                 }
@@ -944,7 +978,7 @@ impl StudioApp {
                 c.insert("height".into(), json!(height.max(4.0).round()));
                 let ops = [Operation::UpdateNode { id, changes: c }];
                 if commit {
-                    self.apply_ops(&ops, "Redimensionar camada");
+                    self.apply_ops(&ops, "Resize layer");
                 } else if let Ok(next) = apply_operations(&self.document, &ops) {
                     self.preview_document(next);
                 }
@@ -958,7 +992,7 @@ impl StudioApp {
                 c.insert("rotation".into(), json!(rotation.round()));
                 let ops = [Operation::UpdateNode { id, changes: c }];
                 if commit {
-                    self.apply_ops(&ops, "Rotacionar camada");
+                    self.apply_ops(&ops, "Rotate layer");
                 } else if let Ok(next) = apply_operations(&self.document, &ops) {
                     self.preview_document(next);
                 }
@@ -971,19 +1005,19 @@ impl StudioApp {
                 height,
             } => {
                 let mut node = match tool {
-                    CanvasTool::Frame => Node::new_frame("Frame", x, y, width, height),
-                    CanvasTool::Rectangle => Node::new_rect("Retângulo", x, y, width, height),
-                    CanvasTool::Ellipse => Node::new_ellipse("Elipse", x, y, width, height),
-                    CanvasTool::Line => Node::new_line("Linha", x, y, width, height),
-                    CanvasTool::Arrow => Node::new_arrow("Seta", x, y, width, height),
-                    CanvasTool::Polygon => Node::new_polygon("Polígono", x, y, width, height, 6),
-                    CanvasTool::Star => Node::new_star("Estrela", x, y, width, height, 5, 0.45),
-                    CanvasTool::Text => Node::new_text("Texto", x, y, width, height, "Novo texto"),
+                    CanvasTool::Frame => Node::new_frame("Artboard", x, y, width, height),
+                    CanvasTool::Rectangle => Node::new_rect("Rectangle", x, y, width, height),
+                    CanvasTool::Ellipse => Node::new_ellipse("Ellipse", x, y, width, height),
+                    CanvasTool::Line => Node::new_line("Line", x, y, width, height),
+                    CanvasTool::Arrow => Node::new_arrow("Arrow", x, y, width, height),
+                    CanvasTool::Polygon => Node::new_polygon("Polygon", x, y, width, height, 6),
+                    CanvasTool::Star => Node::new_star("Star", x, y, width, height, 5, 0.45),
+                    CanvasTool::Text => Node::new_text("Text", x, y, width, height, "Type here"),
                     _ => return,
                 };
                 node.page_id = Some(self.active_page.clone());
                 let nid = node.id.clone();
-                self.apply_ops(&[Operation::CreateNode { node }], "Criar forma");
+                self.apply_ops(&[Operation::CreateNode { node }], "Create layer");
                 self.selected.clear();
                 self.selected.insert(nid);
                 self.tool = CanvasTool::Select;
@@ -996,10 +1030,10 @@ impl StudioApp {
                 height,
                 path_data,
             } => {
-                let mut node = Node::new_path("Vetor", x, y, width, height, path_data);
+                let mut node = Node::new_path("Vector", x, y, width, height, path_data);
                 node.page_id = Some(self.active_page.clone());
                 let nid = node.id.clone();
-                self.apply_ops(&[Operation::CreateNode { node }], "Criar caminho vetorial");
+                self.apply_ops(&[Operation::CreateNode { node }], "Create vector path");
                 self.selected.clear();
                 self.selected.insert(nid);
                 self.tool = CanvasTool::Select;
@@ -1036,7 +1070,7 @@ impl StudioApp {
                         field: "interactions".into(),
                         value: serde_json::to_value(list).unwrap(),
                     }],
-                    "Conectar protótipo",
+                    "Connect prototype",
                 );
             }
             CanvasEvent::AddCommentAt { node_id } => {
@@ -1045,184 +1079,248 @@ impl StudioApp {
                     self.selected.insert(nid);
                     self.sync_inspector();
                 }
-                self.status = "Digite seu comentário no inspetor à direita".into();
+                self.status = "Add comment in inspector".into();
             }
         }
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let top_bar = self.view_top_bar();
-        let left_panel = self.view_left_sidebar();
-        let center = self.view_center_canvas();
-        let right_panel = self.view_right_inspector();
+        let p = Palette::for_mode(self.dark_mode);
 
-        let main_row = row![left_panel, center, right_panel]
-            .width(Length::Fill)
-            .height(Length::Fill);
+        let top_bar = self.view_header_bar(p);
+        let left_panel = self.view_left_sidebar(p);
+        let center = self.view_canvas_stage(p);
+        let right_panel = self.view_right_inspector(p);
 
-        let status_bar = container(
-            row![
-                text(&self.status).size(11),
-                space::horizontal(),
-                text(format!(
-                    "Zoom {:.0}%  |  {} nós  |  Rev {}",
-                    self.camera.zoom * 100.0,
-                    self.document.nodes.len(),
-                    self.revision
-                ))
-                .size(11)
-            ]
-            .align_y(Alignment::Center)
-            .padding([4, 12]),
-        )
+        let workspace = row![
+            left_panel,
+            rule::vertical(1).style(hairline_rule_style(p)),
+            center,
+            rule::vertical(1).style(hairline_rule_style(p)),
+            right_panel,
+        ]
         .width(Length::Fill)
-        .style(panel_style(self.dark_mode));
+        .height(Length::Fill);
 
-        column![top_bar, main_row, status_bar]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        column![
+            top_bar,
+            rule::horizontal(1).style(hairline_rule_style(p)),
+            workspace,
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
     }
 
-    fn view_top_bar(&self) -> Element<'_, Message> {
-        let tools = [
-            ("V", CanvasTool::Select),
-            ("H", CanvasTool::Hand),
-            ("F Frame", CanvasTool::Frame),
-            ("R Rect", CanvasTool::Rectangle),
-            ("O Elipse", CanvasTool::Ellipse),
-            ("L Linha", CanvasTool::Line),
-            ("→ Seta", CanvasTool::Arrow),
-            ("⬡ Poly", CanvasTool::Polygon),
-            ("★ Star", CanvasTool::Star),
-            ("P Pen", CanvasTool::Pen),
-            ("T Texto", CanvasTool::Text),
-            ("💬", CanvasTool::Comment),
-        ];
-        let mut tool_row = Row::new().spacing(4).align_y(Alignment::Center);
-        for (label, t) in tools {
-            tool_row = tool_row.push(
-                button(text(label).size(12))
-                    .padding([5, 8])
-                    .style(tool_button_style(self.tool == t))
-                    .on_press(Message::SelectTool(t)),
-            );
+    /// Paper-style 40px top header bar with browser-like document tabs, sleek mode switcher,
+    /// zoom pill, preview, export, and theme toggle.
+    fn view_header_bar(&self, p: Palette) -> Element<'_, Message> {
+        let mut tabs = Row::new().spacing(4).align_y(Alignment::Center);
+        for proj in self.projects.iter().take(5) {
+            let active = proj.id == self.project_id;
+            let tab_btn = button(
+                row![
+                    icons::page(
+                        12.0,
+                        if active {
+                            p.text_primary
+                        } else {
+                            p.text_muted
+                        }
+                    ),
+                    text(&proj.name).size(12)
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([5, 10])
+            .style(tab_style(p, active))
+            .on_press(Message::SwitchProject(proj.id.clone()));
+            tabs = tabs.push(tab_btn);
         }
+        tabs = tabs.push(
+            button(icons::plus(13.0, p.text_secondary))
+                .padding([5, 6])
+                .style(icon_button_style(p, false))
+                .on_press(Message::NewProject),
+        );
 
-        let modes = [
+        // Mode segmented control
+        let mode_items = [
             ("Design", StudioMode::Design),
             ("Prototype", StudioMode::Prototype),
             ("Dev", StudioMode::Dev),
             ("Motion", StudioMode::Motion),
         ];
-        let mut mode_row = Row::new().spacing(4).align_y(Alignment::Center);
-        for (label, m) in modes {
+        let mut mode_row = Row::new().spacing(2).align_y(Alignment::Center);
+        for (lbl, m) in mode_items {
             mode_row = mode_row.push(
-                button(text(label).size(12))
-                    .padding([5, 10])
-                    .style(tool_button_style(self.mode == m))
+                button(text(lbl).size(11.5))
+                    .padding([4, 10])
+                    .style(segmented_item_style(p, self.mode == m))
                     .on_press(Message::SelectMode(m)),
             );
         }
+        let mode_pill = container(mode_row)
+            .padding(2)
+            .style(segmented_track_style(p));
 
-        let actions = row![
-            button(text("↶").size(13))
-                .padding([5, 8])
-                .on_press_maybe(self.history.can_undo().then_some(Message::Undo)),
-            button(text("↷").size(13))
-                .padding([5, 8])
-                .on_press_maybe(self.history.can_redo().then_some(Message::Redo)),
-            button(text("▶ Preview").size(12))
-                .padding([5, 10])
-                .style(tool_button_style(self.proto_preview.is_some()))
-                .on_press(Message::OpenProtoPreview),
-            button(text("Salvar .imhotep").size(12))
-                .padding([5, 9])
-                .on_press(Message::SaveImhotepFile),
-            button(text(if self.dark_mode { "☀" } else { "🌙" }).size(12))
-                .padding([5, 8])
-                .on_press(Message::ToggleDarkTheme),
+        let right_actions = row![
+            button(icons::undo(
+                14.0,
+                if self.history.can_undo() {
+                    p.text_secondary
+                } else {
+                    p.text_muted
+                }
+            ))
+            .padding([5, 6])
+            .style(icon_button_style(p, false))
+            .on_press_maybe(self.history.can_undo().then_some(Message::Undo)),
+            button(icons::redo(
+                14.0,
+                if self.history.can_redo() {
+                    p.text_secondary
+                } else {
+                    p.text_muted
+                }
+            ))
+            .padding([5, 6])
+            .style(icon_button_style(p, false))
+            .on_press_maybe(self.history.can_redo().then_some(Message::Redo)),
+            button(text(format!("{:.0}%", self.camera.zoom * 100.0)).size(11.5))
+                .padding([4, 8])
+                .style(icon_button_style(p, false))
+                .on_press(Message::ZoomFit),
+            button(
+                row![
+                    icons::play(11.5, p.text_primary),
+                    text("Preview").size(11.5)
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center)
+            )
+            .padding([4, 10])
+            .style(pill_button_style(p, false))
+            .on_press(Message::OpenProtoPreview),
+            button(
+                row![
+                    icons::download(12.0, iced::Color::WHITE),
+                    text("Save").size(11.5)
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center)
+            )
+            .padding([4, 11])
+            .style(pill_button_style(p, true))
+            .on_press(Message::SaveImhotepFile),
+            button(if self.dark_mode {
+                icons::sun(14.0, p.text_secondary)
+            } else {
+                icons::moon(14.0, p.text_secondary)
+            })
+            .padding([5, 6])
+            .style(icon_button_style(p, false))
+            .on_press(Message::ToggleDarkTheme),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
 
         container(
-            row![tool_row, space::horizontal(), mode_row, space::horizontal(), actions]
-                .padding([6, 10])
+            row![tabs, space::horizontal(), mode_pill, space::horizontal(), right_actions]
+                .padding([6, 12])
                 .align_y(Alignment::Center),
         )
         .width(Length::Fill)
-        .style(panel_style(self.dark_mode))
+        .height(Length::Fixed(40.0))
+        .style(header_style(p))
         .into()
     }
 
-    fn view_left_sidebar(&self) -> Element<'_, Message> {
-        let tabs = row![
-            button(text("Camadas").size(12))
-                .padding([5, 8])
-                .style(tool_button_style(self.sidebar_tab == SidebarTab::Layers))
-                .on_press(Message::SelectSidebarTab(SidebarTab::Layers)),
-            button(text("Assets").size(12))
-                .padding([5, 8])
-                .style(tool_button_style(self.sidebar_tab == SidebarTab::Assets))
-                .on_press(Message::SelectSidebarTab(SidebarTab::Assets)),
-            button(text("Tokens").size(12))
-                .padding([5, 8])
-                .style(tool_button_style(self.sidebar_tab == SidebarTab::Tokens))
-                .on_press(Message::SelectSidebarTab(SidebarTab::Tokens)),
+    /// Paper-style left sidebar (248px): document title, 3-way segmented pill (`Design | Components | Theme`),
+    /// clean Pages list, crisp SVG-icon Layer Tree, and bottom MCP Agent drawer trigger.
+    fn view_left_sidebar(&self, p: Palette) -> Element<'_, Message> {
+        let header = row![
+            text(&self.document.name).size(13.5),
+            space::horizontal(),
+            text(format!("v{}", self.revision))
+                .size(10.5)
+                .color(p.text_muted),
         ]
-        .spacing(4);
+        .align_y(Alignment::Center)
+        .padding([10, 12]);
 
-        let mut content = Column::new().spacing(6);
-
-        // Projects quick switcher
-        content = content.push(
-            row![
-                text("Projetos").size(11),
-                space::horizontal(),
-                button(text("+").size(11))
-                    .padding([2, 6])
-                    .on_press(Message::NewProject)
-            ]
-            .align_y(Alignment::Center),
-        );
-        for p in self.projects.iter().take(4) {
-            let active = p.id == self.project_id;
-            content = content.push(
-                button(text(&p.name).size(12))
+        let seg_items = [
+            ("Design", SidebarTab::Design),
+            ("Components", SidebarTab::Components),
+            ("Theme", SidebarTab::Theme),
+        ];
+        let mut seg_row = Row::new().spacing(2).width(Length::Fill);
+        for (lbl, tab) in seg_items {
+            seg_row = seg_row.push(
+                button(text(lbl).size(11.5).center())
                     .width(Length::Fill)
-                    .padding([4, 8])
-                    .style(tool_button_style(active))
-                    .on_press(Message::SwitchProject(p.id.clone())),
+                    .padding([4, 6])
+                    .style(segmented_item_style(p, self.sidebar_tab == tab))
+                    .on_press(Message::SelectSidebarTab(tab)),
             );
         }
-        content = content.push(rule::horizontal(1));
+        let segmented = container(
+            container(seg_row)
+                .padding(2)
+                .width(Length::Fill)
+                .style(segmented_track_style(p)),
+        )
+        .padding(Padding::from([0, 10]));
+
+        let mut body = Column::new().spacing(4).padding([8, 8]);
 
         match self.sidebar_tab {
-            SidebarTab::Layers => {
-                // Pages
-                content = content.push(
+            SidebarTab::Design => {
+                // Pages section
+                body = body.push(
                     row![
-                        text("Páginas").size(11),
+                        text("Pages").size(11).color(p.text_secondary),
                         space::horizontal(),
-                        button(text("+").size(11))
-                            .padding([2, 6])
-                            .on_press(Message::AddPage)
+                        button(icons::plus(12.0, p.text_secondary))
+                            .padding([2, 4])
+                            .style(icon_button_style(p, false))
+                            .on_press(Message::AddPage),
                     ]
+                    .padding([2, 4])
                     .align_y(Alignment::Center),
                 );
                 for pg in &self.document.pages {
                     let active = pg.id == self.active_page;
-                    content = content.push(
-                        button(text(&pg.name).size(12))
+                    let mut r = Row::new()
+                        .spacing(7)
+                        .align_y(Alignment::Center)
+                        .push(icons::page(
+                            12.0,
+                            if active { p.accent } else { p.text_muted },
+                        ))
+                        .push(text(&pg.name).size(12))
+                        .push(space::horizontal());
+                    if active {
+                        r = r.push(icons::check(12.0, p.accent));
+                    }
+                    body = body.push(
+                        button(r)
                             .width(Length::Fill)
-                            .padding([4, 8])
-                            .style(tool_button_style(active))
+                            .padding([5, 8])
+                            .style(layer_row_style(p, active))
                             .on_press(Message::SelectPage(pg.id.clone())),
                     );
                 }
-                content = content.push(rule::horizontal(1));
-                content = content.push(text("Árvore de Camadas").size(11));
+
+                body = body
+                    .push(space::vertical().height(6))
+                    .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                    .push(space::vertical().height(4))
+                    .push(
+                        container(text("Layers").size(11).color(p.text_secondary))
+                            .padding([2, 4]),
+                    );
 
                 let roots: Vec<&Node> = self
                     .document
@@ -1234,11 +1332,14 @@ impl StudioApp {
                     })
                     .collect();
                 for root in roots {
-                    content = self.push_layer_tree(content, root, 0);
+                    body = self.push_layer_tree(body, root, 0, p);
                 }
             }
-            SidebarTab::Assets => {
-                content = content.push(text("Componentes do Projeto").size(11));
+            SidebarTab::Components => {
+                body = body.push(
+                    container(text("Local Components").size(11).color(p.text_secondary))
+                        .padding([2, 4]),
+                );
                 let comps: Vec<&Node> = self
                     .document
                     .nodes
@@ -1246,61 +1347,122 @@ impl StudioApp {
                     .filter(|n| n.component_main == Some(true))
                     .collect();
                 if comps.is_empty() {
-                    content = content.push(
-                        text("Selecione um Frame e clique em 'Criar Componente'.").size(11),
+                    body = body.push(
+                        container(
+                            text("Select a Frame and click Create Component in the inspector.")
+                                .size(11.5)
+                                .color(p.text_muted),
+                        )
+                        .padding([6, 4]),
                     );
                 }
                 for c in comps {
-                    content = content.push(
+                    body = body.push(
                         row![
-                            text(format!("❖ {}", c.name)).size(12),
+                            icons::component(13.0, p.accent),
+                            text(&c.name).size(12),
                             space::horizontal(),
-                            button(text("+ Usar").size(11))
-                                .padding([3, 7])
-                                .on_press(Message::InstantiateComponent(c.id.clone()))
+                            button(text("Insert").size(11))
+                                .padding([3, 8])
+                                .style(pill_button_style(p, false))
+                                .on_press(Message::InstantiateComponent(c.id.clone())),
                         ]
+                        .spacing(6)
+                        .padding([4, 6])
                         .align_y(Alignment::Center),
                     );
                 }
             }
-            SidebarTab::Tokens => {
-                content = content.push(text("Temas / Modos").size(11));
+            SidebarTab::Theme => {
+                body = body.push(
+                    container(text("Modes & Themes").size(11).color(p.text_secondary))
+                        .padding([2, 4]),
+                );
                 if let Some(studio) = &self.document.studio {
-                    let mut trow = Row::new().spacing(4);
+                    let mut trow = Row::new().spacing(4).padding([2, 4]);
                     for th in &studio.themes {
                         let active = self.document.active_mode.as_deref() == Some(th.id.as_str());
                         trow = trow.push(
-                            button(text(&th.id).size(11))
-                                .padding([4, 8])
-                                .style(tool_button_style(active))
+                            button(text(&th.id).size(11.5))
+                                .padding([4, 10])
+                                .style(pill_button_style(p, active))
                                 .on_press(Message::ApplyThemeMode(th.id.clone())),
                         );
                     }
-                    content = content.push(trow);
+                    body = body.push(trow);
                 }
-                content = content.push(rule::horizontal(1));
-                content = content.push(text("Variáveis & Tokens").size(11));
-                for tok in &self.document.tokens {
-                    content = content.push(
-                        row![
-                            text(format!("${}", tok.id)).size(12),
-                            space::horizontal(),
-                            text(tok.value.to_string().trim_matches('"').to_string()).size(11),
-                        ]
-                        .align_y(Alignment::Center),
+                body = body
+                    .push(space::vertical().height(6))
+                    .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                    .push(space::vertical().height(4))
+                    .push(
+                        container(text("Design Tokens").size(11).color(p.text_secondary))
+                            .padding([2, 4]),
                     );
+                for tok in &self.document.tokens {
+                    let val_str = tok.value.to_string().trim_matches('"').to_string();
+                    let mut r = Row::new().spacing(8).padding([4, 6]).align_y(Alignment::Center);
+                    if imhotep_core::parse_hex_color(&val_str).is_some() {
+                        r = r.push(
+                            container(space::horizontal())
+                                .width(14)
+                                .height(14)
+                                .style(swatch_style(&val_str, p)),
+                        );
+                    }
+                    r = r
+                        .push(text(format!("${}", tok.id)).size(12))
+                        .push(space::horizontal())
+                        .push(text(val_str).size(11).color(p.text_muted));
+                    body = body.push(r);
                 }
             }
         }
 
-        container(
-            column![tabs, rule::horizontal(1), scrollable(content).height(Length::Fill)]
-                .spacing(8)
-                .padding(8),
+        let footer = container(
+            row![
+                button(
+                    row![
+                        icons::terminal(
+                            13.0,
+                            if self.agent_drawer_open {
+                                p.accent
+                            } else {
+                                p.text_secondary
+                            }
+                        ),
+                        text("MCP Agent").size(11.5),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                )
+                .padding([4, 8])
+                .style(icon_button_style(p, self.agent_drawer_open))
+                .on_press(Message::ToggleAgentDrawer),
+                space::horizontal(),
+                text(&self.status).size(10.5).color(p.text_muted),
+            ]
+            .padding([6, 8])
+            .align_y(Alignment::Center),
         )
-        .width(Length::Fixed(245.0))
+        .width(Length::Fill);
+
+        container(
+            column![
+                header,
+                segmented,
+                space::vertical().height(6),
+                rule::horizontal(1).style(subtle_rule_style(p)),
+                scrollable(body).height(Length::Fill),
+                rule::horizontal(1).style(hairline_rule_style(p)),
+                footer,
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+        .width(Length::Fixed(248.0))
         .height(Length::Fill)
-        .style(panel_style(self.dark_mode))
+        .style(sidebar_style(p))
         .into()
     }
 
@@ -1309,96 +1471,127 @@ impl StudioApp {
         mut col: Column<'a, Message>,
         node: &'a Node,
         depth: usize,
+        p: Palette,
     ) -> Column<'a, Message> {
-        let icon = match node.node_type {
-            NodeType::Frame => {
-                if node.component_main == Some(true) {
-                    "❖"
-                } else {
-                    "#"
-                }
-            }
-            NodeType::Rectangle => "▭",
-            NodeType::Ellipse => "○",
-            NodeType::Text => "T",
-            NodeType::Path => "✎",
-            NodeType::Star => "★",
-            NodeType::Polygon => "⬡",
-            NodeType::Line => "╱",
-            NodeType::Arrow => "→",
-            NodeType::Icon => "◎",
-            NodeType::Image => "▣",
-        };
         let selected = self.selected.contains(&node.id);
-        let indent = "  ".repeat(depth);
-        let label = format!("{indent}{icon} {}", node.name);
+        let icon_col = if selected {
+            p.accent
+        } else if node.component_main == Some(true) {
+            p.accent
+        } else {
+            p.text_muted
+        };
+        let node_icon: Element<'a, Message> = match node.node_type {
+            NodeType::Frame if node.component_main == Some(true) => {
+                icons::component(12.5, icon_col).into()
+            }
+            NodeType::Frame => icons::frame(12.5, icon_col).into(),
+            NodeType::Rectangle => icons::rect(12.5, icon_col).into(),
+            NodeType::Ellipse => icons::ellipse(12.5, icon_col).into(),
+            NodeType::Text => icons::text_tool(12.5, icon_col).into(),
+            NodeType::Path => icons::pen(12.5, icon_col).into(),
+            NodeType::Star => icons::star(12.5, icon_col).into(),
+            NodeType::Polygon => icons::polygon(12.5, icon_col).into(),
+            NodeType::Line => icons::line(12.5, icon_col).into(),
+            NodeType::Arrow => icons::arrow(12.5, icon_col).into(),
+            NodeType::Icon | NodeType::Image => icons::rect(12.5, icon_col).into(),
+        };
+
+        let left_pad = (depth as f32) * 14.0 + 6.0;
+        let row_content = row![
+            space::horizontal().width(left_pad),
+            node_icon,
+            text(&node.name).size(12),
+        ]
+        .spacing(7)
+        .align_y(Alignment::Center);
+
+        let vis_icon = if node.visible {
+            icons::eye(12.0, p.text_muted)
+        } else {
+            icons::eye_off(12.0, p.text_secondary)
+        };
+        let lock_icon = icons::lock(
+            11.5,
+            if node.locked {
+                p.accent
+            } else {
+                p.text_muted
+            },
+        );
 
         let r = row![
-            button(text(label).size(12))
+            button(row_content)
                 .width(Length::Fill)
-                .padding([3, 6])
-                .style(tool_button_style(selected))
+                .padding([4, 4])
+                .style(layer_row_style(p, selected))
                 .on_press(Message::SelectLayer(node.id.clone())),
-            button(text(if node.visible { "👁" } else { "·" }).size(11))
-                .padding([2, 4])
+            button(vis_icon)
+                .padding([3, 4])
+                .style(icon_button_style(p, false))
                 .on_press(Message::ToggleVisible(node.id.clone())),
-            button(text(if node.locked { "🔒" } else { "·" }).size(11))
-                .padding([2, 4])
+            button(lock_icon)
+                .padding([3, 4])
+                .style(icon_button_style(p, node.locked))
                 .on_press(Message::ToggleLock(node.id.clone())),
         ]
-        .spacing(2)
+        .spacing(1)
         .align_y(Alignment::Center);
 
         col = col.push(r);
-
         for child in self.document.children_of(&node.id) {
-            col = self.push_layer_tree(col, child, depth + 1);
+            col = self.push_layer_tree(col, child, depth + 1, p);
         }
         col
     }
 
-    fn view_center_canvas(&self) -> Element<'_, Message> {
-        // Prototype Interactive Preview overlay
+    /// Full-bleed Vello GPU Canvas with Paper-style floating vertical left tool rail,
+    /// optional floating MCP Agent Activity card, and clean bottom canvas pill.
+    fn view_canvas_stage<'a>(&'a self, p: Palette) -> Element<'a, Message> {
         if let Some(proto) = &self.proto_preview {
             let active_id = proto.active_frame_id.as_deref().unwrap_or("");
             let active_name = self
                 .document
                 .node(active_id)
                 .map(|n| n.name.as_str())
-                .unwrap_or("Sem frame");
+                .unwrap_or("No artboard");
             let mut interactables = Column::new().spacing(8);
             for inter in &self.document.interactions {
                 if let Some(src) = self.document.node(&inter.source_id) {
                     interactables = interactables.push(
-                        button(text(format!(
-                            "Clique em '{}' → {:?}",
-                            src.name, inter.action
-                        )))
-                        .padding([8, 14])
-                        .on_press(Message::ProtoTriggerClick(src.id.clone())),
+                        button(text(format!("Click '{}' -> {:?}", src.name, inter.action)).size(12))
+                            .padding([8, 14])
+                            .style(pill_button_style(p, false))
+                            .on_press(Message::ProtoTriggerClick(src.id.clone())),
                     );
                 }
             }
             return container(
                 column![
                     row![
-                        text(format!("Protótipo Nativo — Tela ativa: {active_name}")).size(15),
+                        text(format!("Prototype Preview — {active_name}")).size(14),
                         space::horizontal(),
-                        button(text("← Voltar")).on_press(Message::ProtoBack),
-                        button(text("✕ Fechar")).on_press(Message::CloseProtoPreview),
+                        button(text("Back").size(12))
+                            .padding([5, 10])
+                            .style(pill_button_style(p, false))
+                            .on_press(Message::ProtoBack),
+                        button(text("Close").size(12))
+                            .padding([5, 10])
+                            .style(pill_button_style(p, true))
+                            .on_press(Message::CloseProtoPreview),
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
-                    rule::horizontal(1),
-                    text("Interações disponíveis nesta tela:").size(12),
+                    rule::horizontal(1).style(hairline_rule_style(p)),
+                    text("Trigger interactive flows:").size(12).color(p.text_secondary),
                     interactables,
                 ]
                 .spacing(12)
-                .padding(20),
+                .padding(24),
             )
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(panel_style(self.dark_mode))
+            .style(sidebar_style(p))
             .into();
         }
 
@@ -1421,306 +1614,717 @@ impl StudioApp {
             alt_pressed: self.alt_pressed,
         };
 
-        let mut bottom_bar = Row::new().spacing(6).align_y(Alignment::Center);
+        let canvas_layer = design_canvas(props, Message::Canvas);
+
+        // Paper-style floating vertical tool rail on the left edge of the canvas
+        let tool_btn = |t: CanvasTool, ico: Element<'a, Message>| -> Element<'a, Message> {
+            button(ico)
+                .padding(7)
+                .style(icon_button_style(p, self.tool == t))
+                .on_press(Message::SelectTool(t))
+                .into()
+        };
+        let ic = |t: CanvasTool| {
+            if self.tool == t {
+                p.accent
+            } else {
+                p.text_secondary
+            }
+        };
+        let rail = container(
+            column![
+                tool_btn(CanvasTool::Select, icons::cursor(15.0, ic(CanvasTool::Select)).into()),
+                tool_btn(CanvasTool::Frame, icons::frame(15.0, ic(CanvasTool::Frame)).into()),
+                tool_btn(CanvasTool::Hand, icons::hand(15.0, ic(CanvasTool::Hand)).into()),
+                rule::horizontal(1).style(subtle_rule_style(p)),
+                tool_btn(CanvasTool::Rectangle, icons::rect(15.0, ic(CanvasTool::Rectangle)).into()),
+                tool_btn(CanvasTool::Ellipse, icons::ellipse(15.0, ic(CanvasTool::Ellipse)).into()),
+                tool_btn(CanvasTool::Line, icons::line(15.0, ic(CanvasTool::Line)).into()),
+                tool_btn(CanvasTool::Arrow, icons::arrow(15.0, ic(CanvasTool::Arrow)).into()),
+                tool_btn(CanvasTool::Polygon, icons::polygon(15.0, ic(CanvasTool::Polygon)).into()),
+                tool_btn(CanvasTool::Star, icons::star(15.0, ic(CanvasTool::Star)).into()),
+                rule::horizontal(1).style(subtle_rule_style(p)),
+                tool_btn(CanvasTool::Pen, icons::pen(15.0, ic(CanvasTool::Pen)).into()),
+                tool_btn(CanvasTool::Text, icons::text_tool(15.0, ic(CanvasTool::Text)).into()),
+                tool_btn(CanvasTool::Comment, icons::comment(15.0, ic(CanvasTool::Comment)).into()),
+            ]
+            .spacing(3)
+            .align_x(Alignment::Center),
+        )
+        .padding(4)
+        .style(floating_rail_style(p));
+
+        let rail_overlay = container(rail)
+            .padding(Padding {
+                top: 14.0,
+                left: 12.0,
+                right: 0.0,
+                bottom: 0.0,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Start)
+            .align_y(Alignment::Start);
+
+        // Minimal bottom-center contextual pill (Booleans/Align when 2+ selected + Grid/Snap/Zoom)
+        let mut pill_row = Row::new().spacing(4).align_y(Alignment::Center);
         if self.selected.len() >= 2 {
-            bottom_bar = bottom_bar
-                .push(button(text("União").size(11)).padding([4, 8]).on_press(Message::BooleanOp(BooleanKind::Union)))
-                .push(button(text("Subtrair").size(11)).padding([4, 8]).on_press(Message::BooleanOp(BooleanKind::Subtract)))
-                .push(button(text("Interseção").size(11)).padding([4, 8]).on_press(Message::BooleanOp(BooleanKind::Intersect)))
-                .push(button(text("Excluir").size(11)).padding([4, 8]).on_press(Message::BooleanOp(BooleanKind::Exclude)))
-                .push(button(text("⫷").size(11)).padding([4, 6]).on_press(Message::AlignSelected(AlignAxis::Left)))
-                .push(button(text("⫶").size(11)).padding([4, 6]).on_press(Message::AlignSelected(AlignAxis::CenterX)))
-                .push(button(text("⫸").size(11)).padding([4, 6]).on_press(Message::AlignSelected(AlignAxis::Right)))
-                .push(button(text("⊤").size(11)).padding([4, 6]).on_press(Message::AlignSelected(AlignAxis::Top)))
-                .push(button(text("⊟").size(11)).padding([4, 6]).on_press(Message::AlignSelected(AlignAxis::CenterY)))
-                .push(button(text("⊥").size(11)).padding([4, 6]).on_press(Message::AlignSelected(AlignAxis::Bottom)));
+            pill_row = pill_row
+                .push(
+                    button(text("Union").size(11))
+                        .padding([4, 7])
+                        .style(icon_button_style(p, false))
+                        .on_press(Message::BooleanOp(BooleanKind::Union)),
+                )
+                .push(
+                    button(text("Subtract").size(11))
+                        .padding([4, 7])
+                        .style(icon_button_style(p, false))
+                        .on_press(Message::BooleanOp(BooleanKind::Subtract)),
+                )
+                .push(
+                    button(text("Intersect").size(11))
+                        .padding([4, 7])
+                        .style(icon_button_style(p, false))
+                        .on_press(Message::BooleanOp(BooleanKind::Intersect)),
+                )
+                .push(
+                    button(text("Exclude").size(11))
+                        .padding([4, 7])
+                        .style(icon_button_style(p, false))
+                        .on_press(Message::BooleanOp(BooleanKind::Exclude)),
+                )
+                .push(
+                    button(icons::align_left(13.0, p.text_secondary))
+                        .padding(5)
+                        .style(icon_button_style(p, false))
+                        .on_press(Message::AlignSelected(AlignAxis::Left)),
+                )
+                .push(
+                    button(icons::align_center_x(13.0, p.text_secondary))
+                        .padding(5)
+                        .style(icon_button_style(p, false))
+                        .on_press(Message::AlignSelected(AlignAxis::CenterX)),
+                )
+                .push(
+                    button(icons::align_right(13.0, p.text_secondary))
+                        .padding(5)
+                        .style(icon_button_style(p, false))
+                        .on_press(Message::AlignSelected(AlignAxis::Right)),
+                )
+                .push(
+                    button(icons::align_top(13.0, p.text_secondary))
+                        .padding(5)
+                        .style(icon_button_style(p, false))
+                        .on_press(Message::AlignSelected(AlignAxis::Top)),
+                )
+                .push(
+                    button(icons::align_center_y(13.0, p.text_secondary))
+                        .padding(5)
+                        .style(icon_button_style(p, false))
+                        .on_press(Message::AlignSelected(AlignAxis::CenterY)),
+                )
+                .push(
+                    button(icons::align_bottom(13.0, p.text_secondary))
+                        .padding(5)
+                        .style(icon_button_style(p, false))
+                        .on_press(Message::AlignSelected(AlignAxis::Bottom)),
+                );
         }
-        bottom_bar = bottom_bar
+
+        pill_row = pill_row
             .push(
-                button(text("Grade").size(11))
-                    .padding([4, 8])
-                    .style(tool_button_style(self.show_grid))
-                    .on_press(Message::ToggleGrid),
+                button(icons::grid_dots(
+                    13.5,
+                    if self.show_grid { p.accent } else { p.text_secondary },
+                ))
+                .padding(5)
+                .style(icon_button_style(p, self.show_grid))
+                .on_press(Message::ToggleGrid),
             )
             .push(
-                button(text("Réguas").size(11))
-                    .padding([4, 8])
-                    .style(tool_button_style(self.show_rulers))
-                    .on_press(Message::ToggleRulers),
+                button(icons::ruler(
+                    13.5,
+                    if self.show_rulers {
+                        p.accent
+                    } else {
+                        p.text_secondary
+                    },
+                ))
+                .padding(5)
+                .style(icon_button_style(p, self.show_rulers))
+                .on_press(Message::ToggleRulers),
             )
             .push(
-                button(text("Snap").size(11))
-                    .padding([4, 8])
-                    .style(tool_button_style(self.snap_to_grid))
-                    .on_press(Message::ToggleSnap),
+                button(icons::magnet(
+                    13.5,
+                    if self.snap_to_grid {
+                        p.accent
+                    } else {
+                        p.text_secondary
+                    },
+                ))
+                .padding(5)
+                .style(icon_button_style(p, self.snap_to_grid))
+                .on_press(Message::ToggleSnap),
             )
-            .push(button(text("−").size(12)).padding([4, 8]).on_press(Message::ZoomOut))
+            .push(
+                button(text("-").size(12))
+                    .padding([3, 7])
+                    .style(icon_button_style(p, false))
+                    .on_press(Message::ZoomOut),
+            )
             .push(
                 button(text(format!("{:.0}%", self.camera.zoom * 100.0)).size(11))
-                    .padding([4, 8])
+                    .padding([3, 6])
+                    .style(icon_button_style(p, false))
                     .on_press(Message::ZoomFit),
             )
-            .push(button(text("+").size(12)).padding([4, 8]).on_press(Message::ZoomIn));
+            .push(
+                button(text("+").size(12))
+                    .padding([3, 7])
+                    .style(icon_button_style(p, false))
+                    .on_press(Message::ZoomIn),
+            );
 
-        let mut stack_col = Column::new().width(Length::Fill).height(Length::Fill);
+        let bottom_pill_overlay = container(
+            container(pill_row)
+                .padding([4, 8])
+                .style(floating_rail_style(p)),
+        )
+        .padding(Padding {
+            top: 0.0,
+            left: 0.0,
+            right: 0.0,
+            bottom: 14.0,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::End);
 
+        let mut layered = stack![canvas_layer, rail_overlay, bottom_pill_overlay]
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        // Paper-style floating MCP Agent Activity Card (bottom-left)
+        if self.agent_drawer_open {
+            let mut log_col = Column::new().spacing(6);
+            log_col = log_col.push(
+                row![
+                    icons::terminal(13.0, p.accent),
+                    text("imhotep · MCP Activity").size(12),
+                    space::horizontal(),
+                    text(format!("rev {}", self.revision))
+                        .size(11)
+                        .color(p.text_muted),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+            log_col = log_col.push(rule::horizontal(1).style(subtle_rule_style(p)));
+            for rev in self.revisions.iter().take(8) {
+                log_col = log_col.push(
+                    column![
+                        text(format!("• {} · rev {}", rev.author, rev.revision))
+                            .size(11)
+                            .color(p.accent),
+                        text(&rev.summary).size(11).color(p.text_secondary),
+                    ]
+                    .spacing(1),
+                );
+            }
+            let drawer = container(
+                container(scrollable(log_col).height(Length::Fixed(210.0)))
+                    .padding(12)
+                    .width(Length::Fixed(330.0))
+                    .style(agent_drawer_style(p)),
+            )
+            .padding(Padding {
+                top: 0.0,
+                left: 62.0,
+                right: 0.0,
+                bottom: 14.0,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Start)
+            .align_y(Alignment::End);
+            layered = layered.push(drawer);
+        }
+
+        // Inline text editor floating bar when double-clicking text
         if let Some(edit_id) = &self.inline_editing {
             if self.document.node(edit_id).is_some() {
-                stack_col = stack_col.push(
+                let inline_bar = container(
                     container(
                         row![
-                            text("Editar texto inline:").size(12),
-                            text_input("Conteúdo do texto", &self.insp_text)
+                            icons::text_tool(13.0, p.accent),
+                            text_input("Edit text...", &self.insp_text)
                                 .on_input(Message::EditText)
-                                .width(Length::Fill),
+                                .style(flat_input_style(p))
+                                .padding([5, 8])
+                                .size(12)
+                                .width(Length::Fixed(320.0)),
                         ]
                         .spacing(8)
-                        .padding([6, 12])
                         .align_y(Alignment::Center),
                     )
-                    .style(panel_style(self.dark_mode)),
-                );
+                    .padding([6, 10])
+                    .style(floating_rail_style(p)),
+                )
+                .padding(Padding {
+                    top: 14.0,
+                    left: 0.0,
+                    right: 0.0,
+                    bottom: 0.0,
+                })
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Start);
+                layered = layered.push(inline_bar);
             }
         }
 
-        stack_col = stack_col.push(design_canvas(props, Message::Canvas));
-
+        // Motion scrubber bar at bottom when in Motion mode
         if self.mode == StudioMode::Motion {
-            stack_col = stack_col.push(
+            let play_icon = if self.motion_playing {
+                icons::pause(12.0, p.text_primary)
+            } else {
+                icons::play(12.0, p.text_primary)
+            };
+            let motion_bar = container(
                 container(
                     row![
-                        button(text(if self.motion_playing { "⏸ Pausar" } else { "▶ Tocar" }).size(12))
-                            .padding([4, 10])
+                        button(play_icon)
+                            .padding([5, 8])
+                            .style(pill_button_style(p, false))
                             .on_press(Message::ToggleMotionPlay),
                         slider(0.0..=2000.0, self.motion_time_ms as f32, Message::ScrubMotion)
-                            .width(Length::Fill),
-                        text(format!("{:.0} ms", self.motion_time_ms)).size(11),
+                            .width(Length::Fixed(340.0)),
+                        text(format!("{:.0} ms", self.motion_time_ms))
+                            .size(11)
+                            .color(p.text_secondary),
                     ]
                     .spacing(10)
-                    .padding([8, 12])
                     .align_y(Alignment::Center),
                 )
-                .width(Length::Fill)
-                .style(panel_style(self.dark_mode)),
-            );
+                .padding([6, 12])
+                .style(floating_rail_style(p)),
+            )
+            .padding(Padding {
+                top: 0.0,
+                left: 0.0,
+                right: 0.0,
+                bottom: 58.0,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::End);
+            layered = layered.push(motion_bar);
         }
 
-        stack_col = stack_col.push(
-            container(bottom_bar)
-                .padding([6, 12])
-                .center_x(Length::Fill)
-                .style(floating_bar_style(self.dark_mode)),
-        );
-
-        stack_col.into()
+        layered.into()
     }
 
-    fn view_right_inspector(&self) -> Element<'_, Message> {
-        let mut col = Column::new().spacing(8).padding(10);
+    /// Paper-style Right Inspector (276px): airy 1px-divided sections, compact prefix inputs,
+    /// live color swatches, Flex direction icon strip, Radius slider, Blending, and Effects.
+    fn view_right_inspector<'a>(&'a self, p: Palette) -> Element<'a, Message> {
+        let mut col = Column::new().spacing(10).padding([12, 12]);
+
+        let field = |prefix: &'static str, val: &str, on_ch: fn(String) -> Message| {
+            container(
+                row![
+                    text(prefix).size(11).color(p.text_muted),
+                    text_input("", val)
+                        .on_input(on_ch)
+                        .style(flat_input_style(p))
+                        .padding([4, 4])
+                        .size(11.5)
+                        .width(Length::Fill),
+                ]
+                .spacing(4)
+                .padding([0, 6])
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .style(field_box_style(p))
+        };
 
         match self.mode {
             StudioMode::Design => {
                 if let Some(n) = self.primary_selected() {
+                    // Header / Name
                     col = col
-                        .push(text(format!("Camada ({:?})", n.node_type)).size(12))
-                        .push(text_input("Nome", &self.insp_name).on_input(Message::EditName))
                         .push(
                             row![
-                                text("X").size(11),
-                                text_input("X", &self.insp_x).on_input(Message::EditX),
-                                text("Y").size(11),
-                                text_input("Y", &self.insp_y).on_input(Message::EditY),
+                                text("Layout").size(12).color(p.text_primary),
+                                space::horizontal(),
+                                text(format!("{:?}", n.node_type))
+                                    .size(10.5)
+                                    .color(p.text_muted),
                             ]
-                            .spacing(4)
                             .align_y(Alignment::Center),
                         )
                         .push(
-                            row![
-                                text("W").size(11),
-                                text_input("W", &self.insp_w).on_input(Message::EditW),
-                                text("H").size(11),
-                                text_input("H", &self.insp_h).on_input(Message::EditH),
-                            ]
-                            .spacing(4)
-                            .align_y(Alignment::Center),
+                            text_input("Layer name", &self.insp_name)
+                                .on_input(Message::EditName)
+                                .style(flat_input_style(p))
+                                .padding([5, 8])
+                                .size(12),
                         )
                         .push(
                             row![
-                                text("Rot°").size(11),
-                                text_input("0", &self.insp_rot).on_input(Message::EditRotation),
-                                text("Raio").size(11),
-                                text_input("0", &self.insp_radius).on_input(Message::EditRadius),
-                            ]
-                            .spacing(4)
-                            .align_y(Alignment::Center),
-                        )
-                        .push(rule::horizontal(1))
-                        .push(text("Aparência & Estilo").size(12))
-                        .push(
-                            row![
-                                text("Fill").size(11),
-                                text_input("#565BFF", &self.insp_fill).on_input(Message::EditFill),
-                                button(text("Grad").size(10))
-                                    .padding([3, 6])
-                                    .on_press(Message::AddGradientFill),
-                            ]
-                            .spacing(4)
-                            .align_y(Alignment::Center),
-                        )
-                        .push(
-                            row![
-                                text("Stroke").size(11),
-                                text_input("none", &self.insp_stroke).on_input(Message::EditStroke),
-                                text_input("1", &self.insp_stroke_w)
-                                    .on_input(Message::EditStrokeWidth)
-                                    .width(Length::Fixed(42.0)),
-                            ]
-                            .spacing(4)
-                            .align_y(Alignment::Center),
-                        )
-                        .push(
-                            row![
-                                text(format!("Opacidade {:.0}%", n.opacity.unwrap_or(1.0) * 100.0))
-                                    .size(11),
-                                slider(
-                                    0.0..=1.0,
-                                    n.opacity.unwrap_or(1.0) as f32,
-                                    Message::EditOpacity
-                                )
-                            ]
-                            .spacing(6)
-                            .align_y(Alignment::Center),
-                        )
-                        .push(
-                            row![
-                                button(text("Sombra").size(11))
-                                    .padding([4, 8])
-                                    .on_press(Message::AddDropShadow),
-                                button(text(format!("Blend: {:?}", n.blend_mode)).size(11))
-                                    .padding([4, 8])
-                                    .on_press(Message::CycleBlendMode),
+                                field("X", &self.insp_x, Message::EditX),
+                                field("Y", &self.insp_y, Message::EditY),
                             ]
                             .spacing(6),
                         )
-                        .push(checkbox(n.is_mask).label("Usar como Máscara").on_toggle(Message::ToggleMask));
+                        .push(
+                            row![
+                                field("W", &self.insp_w, Message::EditW),
+                                field("H", &self.insp_h, Message::EditH),
+                            ]
+                            .spacing(6),
+                        )
+                        .push(
+                            row![
+                                field("∠", &self.insp_rot, Message::EditRotation),
+                                space::horizontal().width(Length::Fill),
+                            ]
+                            .spacing(6),
+                        );
 
-                    if n.node_type == NodeType::Text {
-                        col = col
-                            .push(rule::horizontal(1))
-                            .push(text("Tipografia").size(12))
-                            .push(text_input("Texto", &self.insp_text).on_input(Message::EditText))
-                            .push(
-                                row![
-                                    text("Tamanho").size(11),
-                                    text_input("16", &self.insp_font_size)
-                                        .on_input(Message::EditFontSize),
-                                ]
-                                .spacing(6)
-                                .align_y(Alignment::Center),
-                            );
-                    }
-
+                    // Flex / Auto Layout (Paper style)
                     if n.node_type == NodeType::Frame {
-                        let cur_layout = n.layout.unwrap_or(LayoutMode::None);
+                        let cur = n.layout.unwrap_or(LayoutMode::None);
+                        let dir_btn =
+                            |m: LayoutMode, ico: Element<'a, Message>| -> Element<'a, Message> {
+                                button(ico)
+                                    .width(Length::Fill)
+                                    .padding([5, 0])
+                                    .style(segmented_item_style(p, cur == m))
+                                    .on_press(Message::SetLayout(m))
+                                    .into()
+                            };
+                        let lc = |m: LayoutMode| {
+                            if cur == m {
+                                p.text_primary
+                            } else {
+                                p.text_muted
+                            }
+                        };
+                        let flex_track = container(
+                            row![
+                                dir_btn(LayoutMode::None, icons::layout_free(13.0, lc(LayoutMode::None)).into()),
+                                dir_btn(LayoutMode::Horizontal, icons::layout_row(13.0, lc(LayoutMode::Horizontal)).into()),
+                                dir_btn(LayoutMode::Vertical, icons::layout_col(13.0, lc(LayoutMode::Vertical)).into()),
+                                dir_btn(LayoutMode::Grid, icons::layout_grid(13.0, lc(LayoutMode::Grid)).into()),
+                            ]
+                            .spacing(2),
+                        )
+                        .padding(2)
+                        .width(Length::Fill)
+                        .style(segmented_track_style(p));
+
                         col = col
-                            .push(rule::horizontal(1))
-                            .push(text("Auto Layout (Taffy)").size(12))
+                            .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                            .push(text("Flex").size(12).color(p.text_primary))
+                            .push(flex_track)
                             .push(
                                 row![
-                                    button(text("Livre").size(11))
-                                        .style(tool_button_style(cur_layout == LayoutMode::None))
-                                        .on_press(Message::SetLayout(LayoutMode::None)),
-                                    button(text("Linha").size(11))
-                                        .style(tool_button_style(cur_layout == LayoutMode::Horizontal))
-                                        .on_press(Message::SetLayout(LayoutMode::Horizontal)),
-                                    button(text("Coluna").size(11))
-                                        .style(tool_button_style(cur_layout == LayoutMode::Vertical))
-                                        .on_press(Message::SetLayout(LayoutMode::Vertical)),
-                                    button(text("Grid").size(11))
-                                        .style(tool_button_style(cur_layout == LayoutMode::Grid))
-                                        .on_press(Message::SetLayout(LayoutMode::Grid)),
+                                    field("Gap", &self.insp_gap, Message::EditGap),
+                                    field("Pad", &self.insp_padding, Message::EditPadding),
                                 ]
-                                .spacing(4),
-                            )
-                            .push(
-                                row![
-                                    text("Gap").size(11),
-                                    text_input("0", &self.insp_gap).on_input(Message::EditGap),
-                                    text("Pad").size(11),
-                                    text_input("0", &self.insp_padding)
-                                        .on_input(Message::EditPadding),
-                                ]
-                                .spacing(4)
-                                .align_y(Alignment::Center),
+                                .spacing(6),
                             )
                             .push(
                                 row![
                                     checkbox(n.clip == Some(true))
-                                        .label("Clip")
+                                        .label("Clip content")
+                                        .size(14)
+                                        .text_size(11.5)
                                         .on_toggle(Message::ToggleClip),
+                                    space::horizontal(),
                                     checkbox(n.wrap == Some(true))
                                         .label("Wrap")
+                                        .size(14)
+                                        .text_size(11.5)
                                         .on_toggle(Message::ToggleWrap),
                                 ]
-                                .spacing(10),
-                            )
-                            .push(
-                                button(text("❖ Criar Componente").size(11))
-                                    .padding([5, 10])
-                                    .on_press(Message::CreateComponent),
+                                .align_y(Alignment::Center),
                             );
+                    }
+
+                    // Radius (Paper style slider + value)
+                    let cur_rad = n.radius.unwrap_or(0.0).clamp(0.0, 64.0) as f32;
+                    col = col
+                        .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                        .push(text("Radius").size(12).color(p.text_primary))
+                        .push(
+                            row![
+                                slider(0.0..=64.0, cur_rad, Message::EditRadiusSlider)
+                                    .width(Length::Fill),
+                                container(
+                                    text_input("0", &self.insp_radius)
+                                        .on_input(Message::EditRadius)
+                                        .style(flat_input_style(p))
+                                        .padding([4, 6])
+                                        .size(11.5)
+                                )
+                                .width(Length::Fixed(52.0)),
+                            ]
+                            .spacing(8)
+                            .align_y(Alignment::Center),
+                        );
+
+                    // Blending (Paper style opacity + blend mode pill)
+                    let op_pct = (n.opacity.unwrap_or(1.0) * 100.0).round();
+                    col = col
+                        .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                        .push(text("Blending").size(12).color(p.text_primary))
+                        .push(
+                            row![
+                                slider(0.0..=1.0, n.opacity.unwrap_or(1.0) as f32, Message::EditOpacity)
+                                    .width(Length::Fill),
+                                text(format!("{op_pct:.0}%"))
+                                    .size(11)
+                                    .color(p.text_secondary),
+                                button(text(format!("{:?}", n.blend_mode)).size(11))
+                                    .padding([4, 8])
+                                    .style(pill_button_style(p, false))
+                                    .on_press(Message::CycleBlendMode),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        );
+
+                    // Fill with live color swatch
+                    col = col
+                        .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                        .push(
+                            row![
+                                text("Fill").size(12).color(p.text_primary),
+                                space::horizontal(),
+                                button(text("+ Gradient").size(10.5))
+                                    .padding([2, 7])
+                                    .style(icon_button_style(p, false))
+                                    .on_press(Message::AddGradientFill),
+                            ]
+                            .align_y(Alignment::Center),
+                        )
+                        .push(
+                            row![
+                                container(space::horizontal())
+                                    .width(22)
+                                    .height(22)
+                                    .style(swatch_style(&self.insp_fill, p)),
+                                text_input("#FFFFFF", &self.insp_fill)
+                                    .on_input(Message::EditFill)
+                                    .style(flat_input_style(p))
+                                    .padding([4, 8])
+                                    .size(11.5)
+                                    .width(Length::Fill),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        );
+
+                    // Stroke with live color swatch
+                    col = col
+                        .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                        .push(text("Stroke").size(12).color(p.text_primary))
+                        .push(
+                            row![
+                                container(space::horizontal())
+                                    .width(22)
+                                    .height(22)
+                                    .style(swatch_style(&self.insp_stroke, p)),
+                                text_input("none", &self.insp_stroke)
+                                    .on_input(Message::EditStroke)
+                                    .style(flat_input_style(p))
+                                    .padding([4, 8])
+                                    .size(11.5)
+                                    .width(Length::Fill),
+                                text_input("1", &self.insp_stroke_w)
+                                    .on_input(Message::EditStrokeWidth)
+                                    .style(flat_input_style(p))
+                                    .padding([4, 6])
+                                    .size(11.5)
+                                    .width(Length::Fixed(42.0)),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        );
+
+                    // Effects & Mask
+                    col = col
+                        .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                        .push(
+                            row![
+                                text("Effects").size(12).color(p.text_primary),
+                                space::horizontal(),
+                                button(text("+ Shadow").size(10.5))
+                                    .padding([2, 7])
+                                    .style(icon_button_style(p, false))
+                                    .on_press(Message::AddDropShadow),
+                            ]
+                            .align_y(Alignment::Center),
+                        )
+                        .push(
+                            checkbox(n.is_mask)
+                                .label("Use as mask")
+                                .size(14)
+                                .text_size(11.5)
+                                .on_toggle(Message::ToggleMask),
+                        );
+
+                    if n.node_type == NodeType::Text {
+                        col = col
+                            .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                            .push(text("Typography").size(12).color(p.text_primary))
+                            .push(
+                                text_input("Content", &self.insp_text)
+                                    .on_input(Message::EditText)
+                                    .style(flat_input_style(p))
+                                    .padding([5, 8])
+                                    .size(11.5),
+                            )
+                            .push(field("Size", &self.insp_font_size, Message::EditFontSize));
                     }
 
                     // Constraints
                     let c = n.constraints.unwrap_or_default();
                     col = col
-                        .push(rule::horizontal(1))
-                        .push(text("Constraints").size(12))
+                        .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                        .push(text("Constraints").size(12).color(p.text_primary))
                         .push(
                             row![
-                                button(text("L").size(10))
-                                    .style(tool_button_style(c.horizontal == HorizontalConstraint::Left))
-                                    .on_press(Message::SetConstraintH(HorizontalConstraint::Left)),
-                                button(text("C").size(10))
-                                    .style(tool_button_style(c.horizontal == HorizontalConstraint::Center))
-                                    .on_press(Message::SetConstraintH(HorizontalConstraint::Center)),
-                                button(text("R").size(10))
-                                    .style(tool_button_style(c.horizontal == HorizontalConstraint::Right))
-                                    .on_press(Message::SetConstraintH(HorizontalConstraint::Right)),
-                                button(text("↔").size(10))
-                                    .style(tool_button_style(c.horizontal == HorizontalConstraint::Stretch))
-                                    .on_press(Message::SetConstraintH(HorizontalConstraint::Stretch)),
+                                container(
+                                    row![
+                                        button(text("L").size(10.5))
+                                            .padding([3, 7])
+                                            .style(segmented_item_style(
+                                                p,
+                                                c.horizontal == HorizontalConstraint::Left
+                                            ))
+                                            .on_press(Message::SetConstraintH(
+                                                HorizontalConstraint::Left
+                                            )),
+                                        button(text("C").size(10.5))
+                                            .padding([3, 7])
+                                            .style(segmented_item_style(
+                                                p,
+                                                c.horizontal == HorizontalConstraint::Center
+                                            ))
+                                            .on_press(Message::SetConstraintH(
+                                                HorizontalConstraint::Center
+                                            )),
+                                        button(text("R").size(10.5))
+                                            .padding([3, 7])
+                                            .style(segmented_item_style(
+                                                p,
+                                                c.horizontal == HorizontalConstraint::Right
+                                            ))
+                                            .on_press(Message::SetConstraintH(
+                                                HorizontalConstraint::Right
+                                            )),
+                                        button(text("↔").size(10.5))
+                                            .padding([3, 6])
+                                            .style(segmented_item_style(
+                                                p,
+                                                c.horizontal == HorizontalConstraint::Stretch
+                                            ))
+                                            .on_press(Message::SetConstraintH(
+                                                HorizontalConstraint::Stretch
+                                            )),
+                                    ]
+                                    .spacing(2)
+                                )
+                                .padding(2)
+                                .style(segmented_track_style(p)),
+                                space::horizontal(),
+                                container(
+                                    row![
+                                        button(text("T").size(10.5))
+                                            .padding([3, 7])
+                                            .style(segmented_item_style(
+                                                p,
+                                                c.vertical == VerticalConstraint::Top
+                                            ))
+                                            .on_press(Message::SetConstraintV(
+                                                VerticalConstraint::Top
+                                            )),
+                                        button(text("M").size(10.5))
+                                            .padding([3, 7])
+                                            .style(segmented_item_style(
+                                                p,
+                                                c.vertical == VerticalConstraint::Center
+                                            ))
+                                            .on_press(Message::SetConstraintV(
+                                                VerticalConstraint::Center
+                                            )),
+                                        button(text("B").size(10.5))
+                                            .padding([3, 7])
+                                            .style(segmented_item_style(
+                                                p,
+                                                c.vertical == VerticalConstraint::Bottom
+                                            ))
+                                            .on_press(Message::SetConstraintV(
+                                                VerticalConstraint::Bottom
+                                            )),
+                                        button(text("↕").size(10.5))
+                                            .padding([3, 6])
+                                            .style(segmented_item_style(
+                                                p,
+                                                c.vertical == VerticalConstraint::Stretch
+                                            ))
+                                            .on_press(Message::SetConstraintV(
+                                                VerticalConstraint::Stretch
+                                            )),
+                                    ]
+                                    .spacing(2)
+                                )
+                                .padding(2)
+                                .style(segmented_track_style(p)),
                             ]
-                            .spacing(4),
-                        )
-                        .push(
-                            row![
-                                button(text("T").size(10))
-                                    .style(tool_button_style(c.vertical == VerticalConstraint::Top))
-                                    .on_press(Message::SetConstraintV(VerticalConstraint::Top)),
-                                button(text("M").size(10))
-                                    .style(tool_button_style(c.vertical == VerticalConstraint::Center))
-                                    .on_press(Message::SetConstraintV(VerticalConstraint::Center)),
-                                button(text("B").size(10))
-                                    .style(tool_button_style(c.vertical == VerticalConstraint::Bottom))
-                                    .on_press(Message::SetConstraintV(VerticalConstraint::Bottom)),
-                                button(text("↕").size(10))
-                                    .style(tool_button_style(c.vertical == VerticalConstraint::Stretch))
-                                    .on_press(Message::SetConstraintV(VerticalConstraint::Stretch)),
-                            ]
-                            .spacing(4),
+                            .align_y(Alignment::Center),
                         );
 
-                    // Comments section
+                    if n.node_type == NodeType::Frame && n.component_main != Some(true) {
+                        col = col.push(
+                            button(
+                                row![
+                                    icons::component(12.5, p.text_primary),
+                                    text("Create Component").size(11.5),
+                                ]
+                                .spacing(6)
+                                .align_y(Alignment::Center),
+                            )
+                            .width(Length::Fill)
+                            .padding([6, 10])
+                            .style(pill_button_style(p, false))
+                            .on_press(Message::CreateComponent),
+                        );
+                    }
+
+                    // Comments
                     col = col
-                        .push(rule::horizontal(1))
-                        .push(text("Comentários").size(12))
+                        .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                        .push(text("Comments").size(12).color(p.text_primary))
                         .push(
                             row![
-                                text_input("Adicionar comentário...", &self.comment_draft)
-                                    .on_input(Message::CommentDraftChanged),
-                                button(text("+").size(11))
+                                text_input("Write a comment...", &self.comment_draft)
+                                    .on_input(Message::CommentDraftChanged)
+                                    .style(flat_input_style(p))
                                     .padding([4, 8])
+                                    .size(11.5)
+                                    .width(Length::Fill),
+                                button(icons::plus(12.0, p.text_secondary))
+                                    .padding([5, 7])
+                                    .style(pill_button_style(p, false))
                                     .on_press(Message::SubmitComment),
                             ]
                             .spacing(4),
@@ -1731,34 +2335,69 @@ impl StudioApp {
                             .iter()
                             .filter(|c| c.node_id.as_deref() == Some(n.id.as_str()))
                         {
-                            col = col.push(text(format!("{}: {}", cm.author, cm.text)).size(11));
+                            col = col.push(
+                                text(format!("{}: {}", cm.author, cm.text))
+                                    .size(11)
+                                    .color(p.text_secondary),
+                            );
                         }
                     }
 
+                    // Delete action
                     col = col
-                        .push(rule::horizontal(1))
+                        .push(rule::horizontal(1).style(subtle_rule_style(p)))
                         .push(
-                            button(text("Excluir camada (Del)").size(11))
-                                .padding([5, 10])
-                                .on_press(Message::DeleteSelected),
+                            button(
+                                row![
+                                    icons::trash(12.5, p.danger),
+                                    text("Delete layer").size(11.5),
+                                ]
+                                .spacing(6)
+                                .align_y(Alignment::Center),
+                            )
+                            .width(Length::Fill)
+                            .padding([6, 8])
+                            .style(danger_ghost_style(p))
+                            .on_press(Message::DeleteSelected),
                         );
                 } else {
                     col = col
-                        .push(text("Nenhuma camada selecionada").size(12))
-                        .push(text("Clique em um elemento no canvas ou use F/R/O/P/T para criar.").size(11));
+                        .push(text("Canvas").size(12).color(p.text_primary))
+                        .push(
+                            text("Select any layer to inspect properties, or pick a tool from the left rail.")
+                                .size(11.5)
+                                .color(p.text_muted),
+                        );
                 }
             }
             StudioMode::Prototype => {
                 col = col
-                    .push(text("Modo Protótipo").size(13))
-                    .push(text("Arraste de qualquer camada até outro Frame no canvas para conectar.").size(11))
+                    .push(text("Prototype").size(12.5).color(p.text_primary))
                     .push(
-                        button(text("▶ Abrir Preview Nativo").size(12))
-                            .padding([6, 12])
-                            .on_press(Message::OpenProtoPreview),
+                        text("Drag from any layer to a root artboard on the canvas to wire interactions.")
+                            .size(11.5)
+                            .color(p.text_secondary),
                     )
-                    .push(rule::horizontal(1))
-                    .push(text(format!("Interações ({})", self.document.interactions.len())).size(12));
+                    .push(
+                        button(
+                            row![
+                                icons::play(12.0, iced::Color::WHITE),
+                                text("Run Preview").size(11.5),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        )
+                        .width(Length::Fill)
+                        .padding([6, 12])
+                        .style(pill_button_style(p, true))
+                        .on_press(Message::OpenProtoPreview),
+                    )
+                    .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                    .push(
+                        text(format!("Interactions ({})", self.document.interactions.len()))
+                            .size(11.5)
+                            .color(p.text_secondary),
+                    );
                 for inter in &self.document.interactions {
                     let src = self
                         .document
@@ -1772,87 +2411,132 @@ impl StudioApp {
                         .map(|n| n.name.as_str())
                         .unwrap_or("-");
                     col = col.push(
-                        text(format!("• {src} ({:?}) → {dst}", inter.trigger)).size(11),
+                        text(format!("{src}  ->  {dst} ({:?})", inter.trigger))
+                            .size(11)
+                            .color(p.text_secondary),
                     );
                 }
             }
             StudioMode::Dev => {
                 col = col
-                    .push(text("Dev Mode (Alt + hover p/ medidas)").size(13))
+                    .push(text("Export").size(12).color(p.text_primary))
                     .push(
                         row![
-                            button(text("PNG @1x").size(10)).on_press(Message::ExportAsset("png1x")),
-                            button(text("PNG @2x").size(10)).on_press(Message::ExportAsset("png2x")),
-                            button(text("SVG").size(10)).on_press(Message::ExportAsset("svg")),
+                            button(text("PNG 1x").size(11))
+                                .padding([4, 8])
+                                .style(pill_button_style(p, false))
+                                .on_press(Message::ExportAsset("png1x")),
+                            button(text("PNG 2x").size(11))
+                                .padding([4, 8])
+                                .style(pill_button_style(p, false))
+                                .on_press(Message::ExportAsset("png2x")),
+                            button(text("SVG").size(11))
+                                .padding([4, 8])
+                                .style(pill_button_style(p, false))
+                                .on_press(Message::ExportAsset("svg")),
                         ]
                         .spacing(4),
                     )
                     .push(
                         row![
-                            button(text("HTML").size(10)).on_press(Message::ExportAsset("html")),
-                            button(text("React").size(10)).on_press(Message::ExportAsset("react")),
-                            button(text("Tailwind").size(10)).on_press(Message::ExportAsset("tailwind")),
+                            button(text("HTML").size(11))
+                                .padding([4, 8])
+                                .style(pill_button_style(p, false))
+                                .on_press(Message::ExportAsset("html")),
+                            button(text("React").size(11))
+                                .padding([4, 8])
+                                .style(pill_button_style(p, false))
+                                .on_press(Message::ExportAsset("react")),
+                            button(text("Tailwind").size(11))
+                                .padding([4, 8])
+                                .style(pill_button_style(p, false))
+                                .on_press(Message::ExportAsset("tailwind")),
                         ]
                         .spacing(4),
                     )
-                    .push(rule::horizontal(1));
+                    .push(rule::horizontal(1).style(subtle_rule_style(p)));
 
                 if let Some(n) = self.primary_selected() {
                     col = col
-                        .push(text("CSS").size(12))
-                        .push(text(node_css(&self.document, n)).size(11))
-                        .push(rule::horizontal(1))
-                        .push(text("Tailwind").size(12))
-                        .push(text(node_tailwind_classes(&self.document, n)).size(11))
-                        .push(rule::horizontal(1))
-                        .push(text("React TSX").size(12))
-                        .push(text(node_react_snippet(&self.document, n, true)).size(10));
+                        .push(text("CSS").size(11.5).color(p.text_primary))
+                        .push(
+                            container(text(node_css(&self.document, n)).size(10.5))
+                                .padding(8)
+                                .width(Length::Fill)
+                                .style(field_box_style(p)),
+                        )
+                        .push(text("Tailwind").size(11.5).color(p.text_primary))
+                        .push(
+                            container(text(node_tailwind_classes(&self.document, n)).size(10.5))
+                                .padding(8)
+                                .width(Length::Fill)
+                                .style(field_box_style(p)),
+                        )
+                        .push(text("React TSX").size(11.5).color(p.text_primary))
+                        .push(
+                            container(text(node_react_snippet(&self.document, n, true)).size(10))
+                                .padding(8)
+                                .width(Length::Fill)
+                                .style(field_box_style(p)),
+                        );
                 }
 
                 let lint = lint_design(&self.document);
-                col = col.push(rule::horizontal(1)).push(
-                    text(format!(
-                        "Lint WCAG: {} erros, {} avisos",
-                        lint.counts.error, lint.counts.warn
-                    ))
-                    .size(12),
-                );
+                col = col
+                    .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                    .push(
+                        text(format!(
+                            "WCAG Audit · {} errors, {} warnings",
+                            lint.counts.error, lint.counts.warn
+                        ))
+                        .size(11.5)
+                        .color(p.text_primary),
+                    );
                 for issue in lint.issues.iter().take(6) {
                     col = col.push(
                         text(format!("[{}] {}: {}", issue.severity, issue.name, issue.message))
-                            .size(10),
+                            .size(10.5)
+                            .color(p.text_secondary),
                     );
                 }
             }
             StudioMode::Motion => {
                 col = col
-                    .push(text("Modo Motion").size(13))
+                    .push(text("Motion Timeline").size(12.5).color(p.text_primary))
                     .push(
-                        text(format!(
-                            "Animações ativas: {}",
-                            self.document.animations.len()
-                        ))
-                        .size(11),
-                    );
+                        text("Use the scrubber at the bottom of the canvas to preview easing and spring physics.")
+                            .size(11.5)
+                            .color(p.text_secondary),
+                    )
+                    .push(rule::horizontal(1).style(subtle_rule_style(p)));
                 for a in &self.document.animations {
                     col = col.push(
-                        text(format!(
-                            "• {} ({:.0}ms, {:?}, {} kfs)",
-                            a.name,
-                            a.duration,
-                            a.easing,
-                            a.keyframes.len()
-                        ))
-                        .size(11),
+                        container(
+                            column![
+                                text(&a.name).size(12),
+                                text(format!(
+                                    "{:.0}ms · {:?} · {} keyframes",
+                                    a.duration,
+                                    a.easing,
+                                    a.keyframes.len()
+                                ))
+                                .size(10.5)
+                                .color(p.text_muted),
+                            ]
+                            .spacing(2),
+                        )
+                        .padding(8)
+                        .width(Length::Fill)
+                        .style(field_box_style(p)),
                     );
                 }
             }
         }
 
         container(scrollable(col).height(Length::Fill))
-            .width(Length::Fixed(290.0))
+            .width(Length::Fixed(276.0))
             .height(Length::Fill)
-            .style(panel_style(self.dark_mode))
+            .style(sidebar_style(p))
             .into()
     }
 }

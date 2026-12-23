@@ -51,11 +51,11 @@ pub fn build_vello_scene(
         * Affine::translate((cam.offset_x, cam.offset_y))
         * Affine::scale(cam.zoom);
 
-    // 1. Canvas background
+    // 1. Canvas background (Paper-inspired warm alabaster light / obsidian dark)
     let bg = if props.dark_canvas {
-        Color::from_rgba8(24, 25, 31, 255)
+        Color::from_rgba8(20, 20, 23, 255)
     } else {
-        Color::from_rgba8(236, 238, 244, 255)
+        Color::from_rgba8(240, 240, 238, 255)
     };
     scene.fill(
         Fill::NonZero,
@@ -93,6 +93,24 @@ pub fn build_vello_scene(
         .collect();
 
     for root in roots {
+        // Subtle ambient artboard shadow so top-level frames float cleanly on the canvas
+        if root.node_type == NodeType::Frame && root.visible {
+            if let Some(r) = props.layout.get(&root.id) {
+                let rad = props.document.resolve_number(root, "radius").unwrap_or(0.0);
+                let shadow_col = if props.dark_canvas {
+                    Color::from_rgba8(0, 0, 0, 110)
+                } else {
+                    Color::from_rgba8(15, 23, 42, 18)
+                };
+                scene.draw_blurred_rounded_rect(
+                    world_to_phys * Affine::translate((r.x, r.y + 4.0)),
+                    Rect::new(0.0, 0.0, r.width, r.height),
+                    shadow_col,
+                    rad,
+                    12.0,
+                );
+            }
+        }
         draw_node_recursive(
             &mut scene,
             &props.document,
@@ -101,16 +119,16 @@ pub fn build_vello_scene(
             &anim_overrides,
             world_to_phys,
         );
-        // Frame title label above top-level frames (Figma-style)
+        // Frame title label above top-level frames (Paper/Figma-style)
         if root.node_type == NodeType::Frame {
             if let Some(r) = props.layout.get(&root.id) {
                 let (sx, sy) = cam.world_to_screen(r.x, r.y);
                 let label_color = if props.selected.contains(&root.id) {
-                    Color::from_rgba8(99, 102, 241, 255)
+                    Color::from_rgba8(29, 108, 242, 255)
                 } else if props.dark_canvas {
-                    Color::from_rgba8(156, 163, 175, 255)
+                    Color::from_rgba8(148, 148, 156, 255)
                 } else {
-                    Color::from_rgba8(100, 116, 139, 255)
+                    Color::from_rgba8(120, 120, 124, 255)
                 };
                 draw_simple_text(
                     &mut scene,
@@ -119,7 +137,7 @@ pub fn build_vello_scene(
                     500,
                     "Inter",
                     label_color,
-                    dpr * Affine::translate((sx, sy - 18.0)),
+                    dpr * Affine::translate((sx, sy - 19.0)),
                     (r.width * cam.zoom).max(160.0),
                 );
             }
@@ -133,11 +151,11 @@ pub fn build_vello_scene(
 
     // 6. Selection outline, 8-point resize handles & rotation handle
     if let Some(sb) = selection_bounds(&props.selected, &props.layout) {
-        let accent = Color::from_rgba8(86, 91, 255, 255);
+        let accent = Color::from_rgba8(29, 108, 242, 255);
         let (x0, y0) = cam.world_to_screen(sb.x, sb.y);
         let (x1, y1) = cam.world_to_screen(sb.right(), sb.bottom());
         let sel_rect = Rect::new(x0, y0, x1, y1);
-        scene.stroke(&Stroke::new(1.5), dpr, accent, None, &sel_rect);
+        scene.stroke(&Stroke::new(1.25), dpr, accent, None, &sel_rect);
 
         // Draw 8 resize handles + rotation handle
         if props.vector_editing.is_none() {
@@ -152,20 +170,20 @@ pub fn build_vello_scene(
                 None,
                 &Line::new(Point::new(tx, ty), Point::new(rx, ry)),
             );
-            scene.fill(Fill::NonZero, dpr, Color::WHITE, None, &Circle::new((rx, ry), 4.5));
-            scene.stroke(&Stroke::new(1.5), dpr, accent, None, &Circle::new((rx, ry), 4.5));
+            scene.fill(Fill::NonZero, dpr, Color::WHITE, None, &Circle::new((rx, ry), 4.0));
+            scene.stroke(&Stroke::new(1.35), dpr, accent, None, &Circle::new((rx, ry), 4.0));
 
             for &(_, hx, hy) in &handles[..8] {
                 let (shx, shy) = cam.world_to_screen(hx, hy);
-                let hr = Rect::new(shx - 4.0, shy - 4.0, shx + 4.0, shy + 4.0);
+                let hr = RoundedRect::new(shx - 3.5, shy - 3.5, shx + 3.5, shy + 3.5, 1.5);
                 scene.fill(Fill::NonZero, dpr, Color::WHITE, None, &hr);
-                scene.stroke(&Stroke::new(1.5), dpr, accent, None, &hr);
+                scene.stroke(&Stroke::new(1.35), dpr, accent, None, &hr);
             }
         }
 
         // Dimensions pill below selection
         let dim_label = format!("{} × {}", sb.width.round() as i64, sb.height.round() as i64);
-        let pill_w = (dim_label.len() as f64 * 6.5) + 14.0;
+        let pill_w = (dim_label.len() as f64 * 6.2) + 12.0;
         let pill_x = (x0 + x1) / 2.0 - pill_w / 2.0;
         let pill_y = y1 + 8.0;
         scene.fill(
@@ -173,16 +191,16 @@ pub fn build_vello_scene(
             dpr,
             accent,
             None,
-            &RoundedRect::new(pill_x, pill_y, pill_x + pill_w, pill_y + 18.0, 4.0),
+            &RoundedRect::new(pill_x, pill_y, pill_x + pill_w, pill_y + 18.0, 4.5),
         );
         draw_simple_text(
             &mut scene,
             &dim_label,
             10.5,
-            600,
-            "JetBrains Mono",
+            500,
+            "Inter",
             Color::WHITE,
-            dpr * Affine::translate((pill_x + 7.0, pill_y + 2.0)),
+            dpr * Affine::translate((pill_x + 6.0, pill_y + 2.0)),
             pill_w,
         );
     }
@@ -535,26 +553,25 @@ fn draw_grid(
     } else if cam.zoom < 0.8 {
         32.0
     } else {
-        16.0
+        20.0
     };
     let (wx0, wy0) = cam.screen_to_world(0.0, 0.0);
     let (wx1, wy1) = cam.screen_to_world(vw, vh);
     let col = if props.dark_canvas {
-        Color::from_rgba8(255, 255, 255, 16)
+        Color::from_rgba8(255, 255, 255, 28)
     } else {
-        Color::from_rgba8(15, 23, 42, 18)
+        Color::from_rgba8(24, 24, 27, 28)
     };
     let mut x = (wx0 / step).floor() * step;
     while x <= wx1 {
         let (sx, _) = cam.world_to_screen(x, 0.0);
-        scene.stroke(&Stroke::new(1.0), dpr, col, None, &Line::new((sx, 0.0), (sx, vh)));
+        let mut y = (wy0 / step).floor() * step;
+        while y <= wy1 {
+            let (_, sy) = cam.world_to_screen(0.0, y);
+            scene.fill(Fill::NonZero, dpr, col, None, &Circle::new((sx, sy), 0.9));
+            y += step;
+        }
         x += step;
-    }
-    let mut y = (wy0 / step).floor() * step;
-    while y <= wy1 {
-        let (_, sy) = cam.world_to_screen(0.0, y);
-        scene.stroke(&Stroke::new(1.0), dpr, col, None, &Line::new((0.0, sy), (vw, sy)));
-        y += step;
     }
 }
 

@@ -226,9 +226,9 @@ impl shader::Primitive for VelloCanvasPrimitive {
         );
 
         let base_color = if self.props.dark_canvas {
-            vello::peniko::Color::from_rgba8(24, 25, 31, 255)
+            vello::peniko::Color::from_rgba8(20, 20, 23, 255)
         } else {
-            vello::peniko::Color::from_rgba8(236, 238, 244, 255)
+            vello::peniko::Color::from_rgba8(240, 240, 238, 255)
         };
 
         if let Some(view) = pipeline.target_view.as_ref() {

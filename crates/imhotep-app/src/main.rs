@@ -1,4 +1,5 @@
 mod cli;
+mod icons;
 mod theme;
 mod ui;
 
