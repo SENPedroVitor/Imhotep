@@ -2,6 +2,7 @@
 // MCP stdio adapter: newline-delimited JSON-RPC, all writes use the server API.
 import { createInterface } from "node:readline";
 import { request, baseUrl } from "../cli/client.js";
+import { describeDocument, lintDesign, buildScreen } from "../core/ai.js";
 const projectSchema = {
   type: "string",
   description: "ID do projeto autorizado neste servidor local",
@@ -15,17 +16,6 @@ const tools = [
       type: "object",
       properties: { name: { type: "string" }, document: { type: "object" } },
       required: ["name"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "get_selection",
-    description:
-      "Obtém a seleção real das abas ativas, com página, nós e horário. Ausência de clientes significa que não há seleção ativa; não invente contexto.",
-    inputSchema: {
-      type: "object",
-      properties: { projectId: projectSchema },
-      required: ["projectId"],
       additionalProperties: false,
     },
   },
@@ -80,6 +70,45 @@ const tools = [
     },
   })),
 
+  {
+    name: "describe_document",
+    description:
+      "Resumo compacto do documento para contexto do agente: páginas, frames raiz, contagem de nós, textos e tokens. Use antes de editar; é mais barato que get_document_tree.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: projectSchema },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "lint_design",
+    description:
+      "Crítica determinística do design: contraste WCAG de textos, nós fora do pai, textos sobrepostos ou vazios, fonte abaixo de 10px, alvo de toque abaixo de 40px e nomes genéricos. Rode depois de editar e corrija os erros.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: projectSchema },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "create_screen",
+    description:
+      "Cria uma tela inteira a partir de spec de alto nível, sem montar nó a nó. spec: {name, width=390, height=844, background, padding=24, gap=16, elements:[{kind: heading|text|button|input|card|image|divider|spacer, text, height, fill, color, fontSize, name}]}. Card aceita 'Título\\ncorpo'. A tela entra à direita dos frames existentes. Depois renderize com render_frame, critique com lint_design e ajuste com apply_patch.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectSchema,
+        baseRevision: { type: "integer", minimum: 0 },
+        operationId: { type: "string" },
+        author: { type: "string" },
+        spec: { type: "object" },
+      },
+      required: ["projectId", "baseRevision", "operationId", "author", "spec"],
+      additionalProperties: false,
+    },
+  },
   {
     name: "list_projects",
     description: "Lista projetos persistidos no servidor",
@@ -194,34 +223,6 @@ async function call(name, args) {
         },
       ],
     };
-  if (name === "get_selection")
-    return {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify(await request(`${path}/selection`)),
-        },
-      ],
-    };
-  if (name === "get_node") {
-    const project = await request(path),
-      node = project.document.nodes.find((n) => n.id === args.nodeId);
-    if (!node) throw new Error("Nó não encontrado");
-    return {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify({
-            revision: project.revision,
-            node,
-            children: project.document.nodes.filter(
-              (n) => n.parentId === node.id,
-            ),
-          }),
-        },
-      ],
-    };
-  }
   if (name === "export_code") {
     if (!["html", "react", "tailwind"].includes(args.format))
       throw new Error("Formato inválido");
@@ -307,7 +308,9 @@ for await (const line of lines) {
           ? version
           : "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "imhotep", version: "0.4.0" },
+        serverInfo: { name: "imhotep", version: "0.5.0" },
+        instructions:
+          "Imhotep é um editor de design operado só por IA: não há interface humana. Fluxo: list_projects ou create_project, describe_document para contexto, create_screen para telas novas ou apply_patch para ajustes, render_frame para olhar o resultado, lint_design para criticar e corrigir, export_code para entregar. Toda escrita exige baseRevision atual, operationId único e author.",
       };
     } else if (msg.method === "ping") result = {};
     else if (msg.method === "tools/list") result = { tools };

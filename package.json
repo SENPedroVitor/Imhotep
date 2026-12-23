@@ -1,9 +1,9 @@
 {
   "name": "imhotep",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "Editor visual self-hosted com núcleo headless para agentes",
+  "description": "Editor de design operado só por IA (MCP/CLI), sem interface humana",
   "engines": {
     "node": ">=24"
   },

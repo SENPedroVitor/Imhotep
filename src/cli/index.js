@@ -2,6 +2,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { request, baseUrl } from "./client.js";
+import { describeDocument, lintDesign, buildScreen } from "../core/ai.js";
 try {
   const [command, projectId, ...args] = process.argv.slice(2);
   let result;
@@ -13,7 +14,32 @@ try {
     });
   else if (command === "inspect")
     result = await request(`/api/projects/${encodeURIComponent(projectId)}`);
-  else if (command === "history")
+  else if (command === "describe" || command === "lint") {
+    const project = await request(`/api/projects/${encodeURIComponent(projectId)}`);
+    result = {
+      revision: project.revision,
+      ...(command === "describe"
+        ? describeDocument(project.document)
+        : lintDesign(project.document)),
+    };
+  } else if (command === "screen") {
+    const spec = JSON.parse(await readFile(args[0], "utf8"));
+    const project = await request(`/api/projects/${encodeURIComponent(projectId)}`);
+    const { frameId, operations, contentHeight } = buildScreen(
+      spec,
+      project.document,
+    );
+    const applied = await request(
+      `/api/projects/${encodeURIComponent(projectId)}/operations`,
+      {
+        baseRevision: project.revision,
+        operationId: randomUUID(),
+        author: process.env.IMHOTEP_AUTHOR || "cli",
+        operations,
+      },
+    );
+    result = { frameId, contentHeight, ...applied };
+  } else if (command === "history")
     result = await request(
       `/api/projects/${encodeURIComponent(projectId)}/history`,
     );
@@ -72,7 +98,7 @@ try {
     result = { output };
   } else
     throw new Error(
-      "Comandos: projects list | create <nome> | inspect <id> | apply <id> <pedido.json> | render <id> <arquivo.png|svg> [frame] | history <id> | restore <id> <alvo> <atual> | validate <documento.json>",
+      "Comandos: projects list | create <nome> | describe <id> | lint <id> | screen <id> <spec.json> | inspect <id> | apply <id> <pedido.json> | render <id> <arquivo.png|svg> [frame] | export <id> <arquivo.html|tsx> | history <id> | restore <id> <alvo> <atual> | validate <documento.json> | backup create",
     );
   console.log(JSON.stringify(result, null, 2));
 } catch (e) {

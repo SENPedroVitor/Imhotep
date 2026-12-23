@@ -2,7 +2,6 @@ import { outlineFonts } from "../core/fonts.js";
 import { Backups } from "../core/backups.js";
 import { Kendrick } from "../agents/kendrick.js";
 import { workspaceRoutes } from "./workspace.js";
-import { Presence } from "./presence.js";
 import { wendlerStatus } from "./wendler.js";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -71,7 +70,6 @@ export async function startServer({
   );
   backupTimer.unref();
   const clients = new Map();
-  const presence = new Presence();
   const broadcast = (event) => {
     for (const res of clients.get(event.projectId) ?? [])
       res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -141,16 +139,6 @@ export async function startServer({
       }
       if (url.pathname === "/api/integrations/wendler" && req.method === "GET")
         return send(200, await wendlerStatus(store.directory));
-      const selection = url.pathname.match(
-        /^\/api\/projects\/([\w-]+)\/selection$/,
-      );
-      if (selection) {
-        const project = store.get(selection[1]);
-        if (req.method === "GET")
-          return send(200, { clients: presence.list(project) });
-        if (req.method === "POST")
-          return send(200, presence.update(project, await body()));
-      }
       if (url.pathname.startsWith("/api/backups/") && req.method === "GET")
         return send(
           200,
@@ -251,49 +239,18 @@ export async function startServer({
           return;
         }
       }
-      if (req.method === "GET") {
-        const files = {
-          "/": "index.html",
-          "/app.js": "app.js",
-          "/style.css": "style.css",
-          "/interface.css": "interface.css",
-          "/renderer.js": "renderer.js",
-          "/icons.js": "icons.js",
-          "/workbench.js": "workbench.js",
-          "/interface.js": "interface.js",
-          "/kendrick-art.js": "kendrick-art.js",
-          "/motion.js": "motion.js",
-          "/vector.js": "vector.js",
-          "/vector-editor.js": "vector-editor.js",
-          "/layout-editor.js": "layout-editor.js",
-          "/kendrick.svg": "kendrick.svg",
-        };
-        const expression = url.pathname.match(
-          /^\/kendrick\/(idle|success|listening|thinking|attention|greeting|working|offline)\.svg$/,
-        );
-        const font = url.pathname.match(
-          /^\/fonts\/(Inter|Manrope|JetBrainsMono)\.woff2$/,
-        );
-        const file =
-          files[url.pathname] ||
-          (font ? `fonts/${font[1]}.woff2` : undefined) ||
-          (expression ? `kendrick/${expression[1]}.svg` : undefined);
-        assert(file, "Rota não encontrada", 404);
-        const type = file.endsWith(".js")
-          ? "text/javascript"
-          : file.endsWith(".css")
-            ? "text/css"
-            : file.endsWith(".woff2")
-              ? "font/woff2"
-              : file.endsWith(".svg")
-                ? "image/svg+xml"
-                : "text/html";
-        res.setHeader(
-          "Content-Security-Policy",
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-        );
-        return send(200, await readFile(resolve(root, "public", file)), type);
-      }
+      // Sem interface humana: o Imhotep é operado só por IA via MCP/CLI.
+      // A raiz devolve um cartão JSON para o agente se orientar.
+      if (req.method === "GET" && url.pathname === "/")
+        return send(200, {
+          name: "imhotep",
+          version: "0.5.0",
+          mode: "ai-only",
+          description:
+            "Editor de design operado só por IA. Não há interface humana; use o MCP (src/mcp/index.js) ou a CLI (src/cli/index.js).",
+          health: "/api/health",
+          projects: "/api/projects",
+        });
       throw new AppError("Rota não encontrada", 404);
     } catch (e) {
       if (!res.headersSent)

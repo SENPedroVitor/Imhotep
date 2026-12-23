@@ -1,0 +1,17 @@
+{
+  "name": "Login",
+  "width": 390,
+  "height": 844,
+  "background": "#FFFFFF",
+  "padding": 24,
+  "gap": 16,
+  "elements": [
+    { "kind": "spacer", "height": 48 },
+    { "kind": "heading", "text": "Bem-vindo de volta" },
+    { "kind": "text", "text": "Entre para continuar usando o app." },
+    { "kind": "input", "name": "Campo e-mail", "text": "seu@email.com" },
+    { "kind": "input", "name": "Campo senha", "text": "Sua senha" },
+    { "kind": "button", "text": "Entrar" },
+    { "kind": "card", "text": "Plano Pro\nTudo liberado por R$ 29/mês." }
+  ]
+}
