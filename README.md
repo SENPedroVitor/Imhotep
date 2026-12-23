@@ -4,7 +4,35 @@ Editor de design para pessoas e agentes. Edite pelo aplicativo nativo, acompanhe
 
 O núcleo é headless: documento validado em SQLite, revisão com concorrência otimista, operações transacionais e idempotentes com autoria, renderização SVG/PNG sem navegador e exportação para HTML, React/TSX e Tailwind/TSX.
 
-## Aplicativo nativo para Linux e Windows
+## Aplicativo nativo 100% Rust — `iced` + `Vello` (v0.8.0)
+
+O novo **Imhotep Studio** vive no workspace Cargo na raiz (`crates/`) e elimina a dependência de Bun/Sharp/Playwright para uso nativo em **Windows e Linux**:
+
+- **`imhotep-core`**: modelo v1 + extensões estilo Figma (múltiplos fills/gradientes, strokes, sombras/blur, blend modes, máscaras, booleanas 2D via `i_overlay`, editor Bézier/de Casteljau, formas parametrizáveis, prototipagem com variáveis/condições, motion com spring/cubic-bezier, undo/redo, lint WCAG e CRDT `yrs`).
+- **`imhotep-layout`**: motor de Auto Layout (Linha, Coluna, Grid, Wrap, Padding, Gap) com **Taffy**.
+- **`imhotep-storage`**: SQLite nativo (`rusqlite` embutido, 100% compatível com o schema `imhotep.sqlite`), arquivos portáteis `.imhotep`, backup verificado e importadores `.svg`, `.pen` e Figma JSON.
+- **`imhotep-export`**: SVG, PNG headless `@1x/@2x/@3x` (`resvg`/`tiny-skia`), HTML responsivo, React/TSX, Tailwind/TSX e snippets do Dev Mode.
+- **`imhotep-canvas`**: canvas vetorial acelerado em GPU com **Vello (`wgpu`) + `cosmic-text`** (pan/zoom infinito, seleção múltipla/marquee, 8 alças + rotação, smart guides, snapping, Pen Tool, conexões de protótipo e redlines do Dev Mode).
+- **`imhotep-mcp` + `imhotep-app`**: binário único `imhotep` com GUI nativa (`iced 0.14`), servidor MCP stdio (`imhotep mcp`) e CLI (`imhotep cli ...`), com sincronização ao vivo via SQLite.
+
+```bash
+# Abrir o Imhotep Studio nativo (GUI iced + Vello)
+cargo run --bin imhotep
+
+# Rodar o servidor MCP stdio nativo em Rust (sem Bun)
+cargo run --bin imhotep -- mcp
+
+# Usar a CLI nativa
+cargo run --bin imhotep -- cli projects
+
+# Rodar todos os testes Rust
+cargo test --workspace
+
+# Empacotar binário release (Linux)
+./scripts/package-native.sh
+```
+
+## Aplicativo desktop legado (v0.7.0 — Macroquad + Bun)
 
 Leia o [guia do aplicativo em Rust](desktop/README.md). Para desenvolver, instale Rust e Bun, rode `bun install --frozen-lockfile` e depois `bun run desktop`.
 

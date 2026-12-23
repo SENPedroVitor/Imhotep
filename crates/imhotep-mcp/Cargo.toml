@@ -1,0 +1,12 @@
+[package]
+name = "imhotep-mcp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+imhotep-core = { path = "../imhotep-core" }
+imhotep-storage = { path = "../imhotep-storage" }
+imhotep-export = { path = "../imhotep-export" }
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true

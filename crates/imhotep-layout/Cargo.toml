@@ -1,0 +1,8 @@
+[package]
+name = "imhotep-layout"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+imhotep-core = { path = "../imhotep-core" }
+taffy.workspace = true

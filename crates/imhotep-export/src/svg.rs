@@ -1,0 +1,350 @@
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use imhotep_core::icons::icon_svg;
+use imhotep_core::shapes::node_local_path;
+use imhotep_core::vector::serialize_svg_path;
+use imhotep_core::{BlendMode, Document, Effect, Node, NodeType, Paint};
+use imhotep_layout::{compute_layout, ComputedRect};
+
+pub fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// Renders an entire page or a single frame into a standalone SVG document.
+pub fn render_svg(doc: &Document, frame_id: Option<&str>) -> String {
+    let rects = compute_layout(doc);
+
+    let (vx, vy, vw, vh, roots): (f64, f64, f64, f64, Vec<&Node>) = if let Some(fid) = frame_id {
+        if let (Some(node), Some(r)) = (doc.node(fid), rects.get(fid)) {
+            (r.x, r.y, r.width, r.height, vec![node])
+        } else {
+            (0.0, 0.0, 800.0, 600.0, Vec::new())
+        }
+    } else {
+        let roots: Vec<&Node> = doc
+            .nodes
+            .iter()
+            .filter(|n| n.parent_id.is_none() && n.visible)
+            .collect();
+        if roots.is_empty() {
+            (0.0, 0.0, 800.0, 600.0, roots)
+        } else {
+            let mut min_x = f64::INFINITY;
+            let mut min_y = f64::INFINITY;
+            let mut max_x = f64::NEG_INFINITY;
+            let mut max_y = f64::NEG_INFINITY;
+            for rnode in &roots {
+                if let Some(r) = rects.get(&rnode.id) {
+                    min_x = min_x.min(r.x);
+                    min_y = min_y.min(r.y);
+                    max_x = max_x.max(r.right());
+                    max_y = max_y.max(r.bottom());
+                }
+            }
+            (
+                min_x,
+                min_y,
+                (max_x - min_x).max(1.0),
+                (max_y - min_y).max(1.0),
+                roots,
+            )
+        }
+    };
+
+    let mut defs = String::new();
+    let mut body = String::new();
+    let mut def_counter = 0usize;
+
+    for root in roots {
+        render_node_svg(doc, root, &rects, &mut defs, &mut body, &mut def_counter);
+    }
+
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{vw:.2}" height="{vh:.2}" viewBox="{vx:.2} {vy:.2} {vw:.2} {vh:.2}"><defs>{defs}</defs>{body}</svg>"#
+    )
+}
+
+fn render_node_svg(
+    doc: &Document,
+    node: &Node,
+    rects: &HashMap<String, ComputedRect>,
+    defs: &mut String,
+    body: &mut String,
+    def_counter: &mut usize,
+) {
+    if !node.visible {
+        return;
+    }
+    let Some(r) = rects.get(&node.id) else {
+        return;
+    };
+
+    let mut transforms = Vec::new();
+    transforms.push(format!("translate({:.2} {:.2})", r.x, r.y));
+    if let Some(rot) = node.rotation {
+        if rot.abs() > 1e-4 {
+            transforms.push(format!(
+                "rotate({:.2} {:.2} {:.2})",
+                rot,
+                r.width / 2.0,
+                r.height / 2.0
+            ));
+        }
+    }
+
+    let opacity_attr = node
+        .opacity
+        .map(|o| format!(r#" opacity="{o:.3}""#))
+        .unwrap_or_default();
+
+    let blend_style = match node.blend_mode {
+        BlendMode::Normal => String::new(),
+        other => {
+            let css_mode = serde_json::to_string(&other)
+                .unwrap_or_else(|_| "\"normal\"".into())
+                .trim_matches('"')
+                .to_string();
+            format!(r#" style="mix-blend-mode:{css_mode}""#)
+        }
+    };
+
+    // Effects filter
+    let mut filter_attr = String::new();
+    for eff in &node.effects {
+        match eff {
+            Effect::DropShadow {
+                x,
+                y,
+                blur,
+                color,
+                visible: true,
+                ..
+            } => {
+                *def_counter += 1;
+                let fid = format!("eff-{}", *def_counter);
+                let _ = write!(
+                    defs,
+                    r#"<filter id="{fid}" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="{x:.2}" dy="{y:.2}" stdDeviation="{:.2}" flood-color="{}"/></filter>"#,
+                    blur / 2.0,
+                    escape_xml(color)
+                );
+                filter_attr = format!(r#" filter="url(#{fid})""#);
+            }
+            Effect::LayerBlur {
+                radius,
+                visible: true,
+            } => {
+                *def_counter += 1;
+                let fid = format!("blur-{}", *def_counter);
+                let _ = write!(
+                    defs,
+                    r#"<filter id="{fid}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="{:.2}"/></filter>"#,
+                    radius / 2.0
+                );
+                filter_attr = format!(r#" filter="url(#{fid})""#);
+            }
+            _ => {}
+        }
+    }
+
+    let fills = node.effective_fills(doc);
+    let fill_attr = if let Some(first) = fills.iter().find(|p| is_paint_visible(p)) {
+        paint_to_svg_attr(first, defs, def_counter)
+    } else {
+        "none".to_string()
+    };
+
+    let strokes = node.effective_strokes(doc);
+    let (stroke_attr, stroke_w) = if let Some(st) = strokes.first() {
+        (paint_to_svg_attr(&st.paint, defs, def_counter), st.width)
+    } else {
+        ("none".to_string(), 0.0)
+    };
+
+    let _ = write!(
+        body,
+        r#"<g data-node-id="{}" transform="{}"{opacity_attr}{blend_style}{filter_attr}>"#,
+        escape_xml(&node.id),
+        transforms.join(" ")
+    );
+
+    match node.node_type {
+        NodeType::Frame | NodeType::Rectangle => {
+            let rad = doc.resolve_number(node, "radius").unwrap_or(0.0);
+            let _ = write!(
+                body,
+                r#"<rect width="{:.2}" height="{:.2}" rx="{rad:.2}" ry="{rad:.2}" fill="{fill_attr}" stroke="{stroke_attr}" stroke-width="{stroke_w:.2}"/>"#,
+                r.width, r.height
+            );
+        }
+        NodeType::Ellipse => {
+            let _ = write!(
+                body,
+                r#"<ellipse cx="{:.2}" cy="{:.2}" rx="{:.2}" ry="{:.2}" fill="{fill_attr}" stroke="{stroke_attr}" stroke-width="{stroke_w:.2}"/>"#,
+                r.width / 2.0,
+                r.height / 2.0,
+                r.width / 2.0,
+                r.height / 2.0
+            );
+        }
+        NodeType::Line | NodeType::Arrow | NodeType::Polygon | NodeType::Star | NodeType::Path => {
+            let path = node_local_path(node, r.width, r.height);
+            let d = serialize_svg_path(&path);
+            let _ = write!(
+                body,
+                r#"<path d="{}" fill="{fill_attr}" stroke="{stroke_attr}" stroke-width="{stroke_w:.2}" stroke-linecap="round" stroke-linejoin="round"/>"#,
+                escape_xml(&d)
+            );
+        }
+        NodeType::Text => {
+            let fs = doc.resolve_number(node, "fontSize").unwrap_or(16.0);
+            let fam = node.font_family.as_deref().unwrap_or("Inter");
+            let fw = node.font_weight.unwrap_or(400);
+            let text_fill = if fill_attr == "none" {
+                "#181920"
+            } else {
+                &fill_attr
+            };
+            let content = node.text.as_deref().unwrap_or("");
+            let line_h = fs * 1.35;
+            for (li, line) in content.lines().enumerate() {
+                let ly = fs + (li as f64) * line_h;
+                let _ = write!(
+                    body,
+                    r#"<text x="0" y="{ly:.2}" font-family="{}" font-size="{fs:.2}" font-weight="{fw}" fill="{text_fill}">{}</text>"#,
+                    escape_xml(fam),
+                    escape_xml(line)
+                );
+            }
+        }
+        NodeType::Icon => {
+            if let Some(icon_name) = node.icon.as_deref() {
+                if let Some(markup) = icon_svg(icon_name) {
+                    let sx = r.width / 24.0;
+                    let sy = r.height / 24.0;
+                    let col = if fill_attr == "none" {
+                        "#242735"
+                    } else {
+                        &fill_attr
+                    };
+                    let _ = write!(
+                        body,
+                        r#"<g transform="scale({sx:.3} {sy:.3})" fill="none" stroke="{col}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{markup}</g>"#
+                    );
+                }
+            }
+        }
+        NodeType::Image => {
+            if let Some(src) = node.src.as_deref() {
+                let _ = write!(
+                    body,
+                    r#"<image width="{:.2}" height="{:.2}" href="{}" preserveAspectRatio="xMidYMid slice"/>"#,
+                    r.width,
+                    r.height,
+                    escape_xml(src)
+                );
+            }
+        }
+    }
+
+    if node.node_type == NodeType::Frame {
+        let children = doc.children_of(&node.id);
+        if !children.is_empty() {
+            let clip_id = if node.clip == Some(true) {
+                *def_counter += 1;
+                let cid = format!("clip-{}", *def_counter);
+                let rad = doc.resolve_number(node, "radius").unwrap_or(0.0);
+                let _ = write!(
+                    defs,
+                    r#"<clipPath id="{cid}"><rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="{rad:.2}" ry="{rad:.2}"/></clipPath>"#,
+                    r.x, r.y, r.width, r.height
+                );
+                Some(cid)
+            } else {
+                None
+            };
+            body.push_str("</g>");
+            if let Some(cid) = &clip_id {
+                let _ = write!(body, r#"<g clip-path="url(#{cid})">"#);
+            }
+            for child in children {
+                render_node_svg(doc, child, rects, defs, body, def_counter);
+            }
+            if clip_id.is_some() {
+                body.push_str("</g>");
+            }
+            return;
+        }
+    }
+
+    body.push_str("</g>");
+}
+
+fn is_paint_visible(p: &Paint) -> bool {
+    match p {
+        Paint::Solid { visible, .. }
+        | Paint::LinearGradient { visible, .. }
+        | Paint::RadialGradient { visible, .. }
+        | Paint::AngularGradient { visible, .. } => *visible,
+    }
+}
+
+fn paint_to_svg_attr(paint: &Paint, defs: &mut String, def_counter: &mut usize) -> String {
+    match paint {
+        Paint::Solid { color, .. } => escape_xml(color),
+        Paint::LinearGradient { angle, stops, .. } => {
+            *def_counter += 1;
+            let gid = format!("grad-{}", *def_counter);
+            let rad = angle.to_radians();
+            let x1 = 50.0 - 50.0 * rad.cos();
+            let y1 = 50.0 - 50.0 * rad.sin();
+            let x2 = 50.0 + 50.0 * rad.cos();
+            let y2 = 50.0 + 50.0 * rad.sin();
+            let _ = write!(
+                defs,
+                r#"<linearGradient id="{gid}" x1="{x1:.1}%" y1="{y1:.1}%" x2="{x2:.1}%" y2="{y2:.1}%">"#
+            );
+            for s in stops {
+                let _ = write!(
+                    defs,
+                    r#"<stop offset="{:.1}%" stop-color="{}"/>"#,
+                    s.offset * 100.0,
+                    escape_xml(&s.color)
+                );
+            }
+            defs.push_str("</linearGradient>");
+            format!("url(#{gid})")
+        }
+        Paint::RadialGradient { cx, cy, stops, .. }
+        | Paint::AngularGradient { cx, cy, stops, .. } => {
+            *def_counter += 1;
+            let gid = format!("rgrad-{}", *def_counter);
+            let radius = match paint {
+                Paint::RadialGradient { r, .. } => *r,
+                _ => 0.5,
+            };
+            let _ = write!(
+                defs,
+                r#"<radialGradient id="{gid}" cx="{:.1}%" cy="{:.1}%" r="{:.1}%">"#,
+                cx * 100.0,
+                cy * 100.0,
+                radius * 100.0
+            );
+            for s in stops {
+                let _ = write!(
+                    defs,
+                    r#"<stop offset="{:.1}%" stop-color="{}"/>"#,
+                    s.offset * 100.0,
+                    escape_xml(&s.color)
+                );
+            }
+            defs.push_str("</radialGradient>");
+            format!("url(#{gid})")
+        }
+    }
+}

@@ -1,0 +1,171 @@
+use imhotep_core::collab::CollabDoc;
+use imhotep_core::geometry::BooleanKind;
+use imhotep_core::motion::evaluate_animation;
+use imhotep_core::prototype::PrototypeSession;
+use imhotep_core::vector::{parse_svg_path, path_to_contours};
+use imhotep_core::*;
+use serde_json::{json, Map};
+
+#[test]
+fn sample_document_validates_and_lints_cleanly() {
+    let doc = validate_document(Document::sample_studio()).expect("sample studio valid");
+    let report = lint_design(&doc);
+    assert!(report.ok, "expected zero WCAG errors, got {:?}", report.issues);
+    let summary = describe_document(&doc);
+    assert_eq!(summary.frames.len(), 2);
+}
+
+#[test]
+fn constraints_resize_and_component_propagation() {
+    let mut doc = Document::blank("Constraints");
+    let frame_id = doc.nodes[0].id.clone();
+
+    let mut child = Node::new_rect("Pinned Right", 860.0, 20.0, 80.0, 40.0);
+    child.id = "child-1".into();
+    child.parent_id = Some(frame_id.clone());
+    child.page_id = Some("page-1".into());
+    child.constraints = Some(Constraints {
+        horizontal: HorizontalConstraint::Right,
+        vertical: VerticalConstraint::Stretch,
+    });
+    doc = apply_operations(&doc, &[Operation::CreateNode { node: child }]).unwrap();
+
+    let mut changes = Map::new();
+    changes.insert("width".into(), json!(1060.0));
+    changes.insert("height".into(), json!(740.0));
+    doc = apply_operations(
+        &doc,
+        &[Operation::UpdateNode {
+            id: frame_id.clone(),
+            changes,
+        }],
+    )
+    .unwrap();
+
+    let c = doc.node("child-1").unwrap();
+    assert!((c.x - 960.0).abs() < 1e-4);
+    assert!((c.height - 140.0).abs() < 1e-4);
+
+    // Component creation + instantiation + override preservation
+    let mut comp = Node::new_frame("CardComp", 0.0, 0.0, 200.0, 100.0);
+    comp.id = "comp-1".into();
+    comp.fill = Some("#112233".into());
+    doc = apply_operations(
+        &doc,
+        &[
+            Operation::CreateNode { node: comp },
+            Operation::CreateComponent {
+                id: "comp-1".into(),
+            },
+            Operation::InstantiateComponent {
+                component_id: "comp-1".into(),
+                id: "inst-1".into(),
+                x: 300.0,
+                y: 0.0,
+                parent_id: None,
+                page_id: None,
+            },
+        ],
+    )
+    .unwrap();
+
+    let mut main_edit = Map::new();
+    main_edit.insert("fill".into(), json!("#445566"));
+    doc = apply_operations(
+        &doc,
+        &[Operation::UpdateNode {
+            id: "comp-1".into(),
+            changes: main_edit,
+        }],
+    )
+    .unwrap();
+    assert_eq!(doc.node("inst-1").unwrap().fill.as_deref(), Some("#445566"));
+
+    // Override fill on instance, then edit main again — override must stick
+    let mut ov = Map::new();
+    ov.insert("fill".into(), json!("#FF0000"));
+    doc = apply_operations(
+        &doc,
+        &[Operation::UpdateNode {
+            id: "inst-1".into(),
+            changes: ov,
+        }],
+    )
+    .unwrap();
+
+    let mut main_edit2 = Map::new();
+    main_edit2.insert("fill".into(), json!("#00FF00"));
+    doc = apply_operations(
+        &doc,
+        &[Operation::UpdateNode {
+            id: "comp-1".into(),
+            changes: main_edit2,
+        }],
+    )
+    .unwrap();
+    assert_eq!(doc.node("inst-1").unwrap().fill.as_deref(), Some("#FF0000"));
+}
+
+#[test]
+fn boolean_operations_and_bezier_subdivision() {
+    let mut doc = Document::blank("Geo");
+    let mut a = Node::new_rect("A", 10.0, 10.0, 100.0, 100.0);
+    a.id = "rect-a".into();
+    a.radius = Some(0.0);
+    let mut b = Node::new_rect("B", 60.0, 10.0, 100.0, 100.0);
+    b.id = "rect-b".into();
+    b.radius = Some(0.0);
+
+    doc = apply_operations(
+        &doc,
+        &[
+            Operation::CreateNode { node: a },
+            Operation::CreateNode { node: b },
+            Operation::Boolean {
+                ids: vec!["rect-a".into(), "rect-b".into()],
+                operation: BooleanKind::Union,
+                id: Some("union-1".into()),
+                keep_originals: false,
+            },
+        ],
+    )
+    .unwrap();
+
+    let u = doc.node("union-1").unwrap();
+    assert_eq!(u.node_type, NodeType::Path);
+    assert!((u.width - 150.0).abs() < 1.0);
+    assert!((u.height - 100.0).abs() < 1.0);
+
+    let bez = parse_svg_path("M 0 0 C 20 0 80 100 100 100").unwrap();
+    let mut contours = path_to_contours(&bez);
+    assert_eq!(contours.len(), 1);
+    assert_eq!(contours[0].anchors.len(), 2);
+    contours[0].subdivide_segment(0, 0.5).unwrap();
+    assert_eq!(contours[0].anchors.len(), 3);
+}
+
+#[test]
+fn prototype_motion_and_crdt_sync() {
+    let doc = Document::sample_studio();
+    let mut proto = PrototypeSession::start(&doc, None);
+    assert_eq!(proto.active_frame_id.as_deref(), Some("frame-login"));
+    assert!(proto.dispatch(&doc, "node-btn", TriggerType::Click));
+    assert_eq!(proto.active_frame_id.as_deref(), Some("frame-dashboard"));
+
+    let anim_vals = evaluate_animation(&doc.animations[0], 300.0);
+    assert!(anim_vals.opacity.unwrap() > 0.5);
+
+    // CRDT merge between two independent peers
+    let peer_a = CollabDoc::from_document(&doc).unwrap();
+    let peer_b = CollabDoc::new();
+    peer_b.apply_update(&peer_a.encode_state_as_update()).unwrap();
+
+    let mut extra = Node::new_ellipse("Synced Circle", 20.0, 20.0, 40.0, 40.0);
+    extra.id = "crdt-circle".into();
+    extra.page_id = Some("page-1".into());
+    peer_b.upsert_node(&extra).unwrap();
+    peer_a.apply_update(&peer_b.encode_state_as_update()).unwrap();
+
+    let merged = peer_a.to_document(&doc).unwrap();
+    assert!(merged.node("crdt-circle").is_some());
+}

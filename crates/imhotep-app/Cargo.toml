@@ -1,0 +1,20 @@
+[package]
+name = "imhotep-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "imhotep"
+path = "src/main.rs"
+
+[dependencies]
+imhotep-core = { path = "../imhotep-core" }
+imhotep-layout = { path = "../imhotep-layout" }
+imhotep-storage = { path = "../imhotep-storage" }
+imhotep-export = { path = "../imhotep-export" }
+imhotep-mcp = { path = "../imhotep-mcp" }
+imhotep-canvas = { path = "../imhotep-canvas" }
+iced.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true

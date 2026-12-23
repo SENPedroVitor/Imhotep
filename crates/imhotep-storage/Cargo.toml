@@ -1,0 +1,16 @@
+[package]
+name = "imhotep-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+imhotep-core = { path = "../imhotep-core" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+svgtypes.workspace = true
+kurbo.workspace = true

@@ -1,0 +1,42 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/imhotep-core",
+    "crates/imhotep-layout",
+    "crates/imhotep-storage",
+    "crates/imhotep-export",
+    "crates/imhotep-mcp",
+    "crates/imhotep-canvas",
+    "crates/imhotep-app",
+]
+exclude = ["desktop"]
+
+[workspace.package]
+version = "0.8.0"
+edition = "2021"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+kurbo = "0.13"
+svgtypes = "0.16"
+i_overlay = "4"
+taffy = "0.7"
+rusqlite = { version = "0.34", features = ["bundled", "backup"] }
+resvg = "0.45"
+tiny-skia = "0.11"
+yrs = "0.23"
+clap = { version = "4", features = ["derive"] }
+iced = { version = "0.14.0", features = ["wgpu", "canvas", "advanced", "tokio", "image", "svg"] }
+vello = "0.7.0"
+cosmic-text = "0.15"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

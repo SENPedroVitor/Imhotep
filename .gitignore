@@ -5,4 +5,5 @@ artifacts/
 *.sqlite*
 backups/
 
+target/
 desktop/target/

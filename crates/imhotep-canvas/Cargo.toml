@@ -1,0 +1,14 @@
+[package]
+name = "imhotep-canvas"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+imhotep-core = { path = "../imhotep-core" }
+imhotep-layout = { path = "../imhotep-layout" }
+iced.workspace = true
+vello.workspace = true
+kurbo.workspace = true
+cosmic-text.workspace = true
+serde.workspace = true
+serde_json.workspace = true
