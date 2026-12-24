@@ -18,6 +18,7 @@ pub struct Palette {
     pub text_secondary: Color,
     pub text_muted: Color,
     pub accent: Color,
+    pub accent_text: Color,
     pub accent_soft: Color,
     pub danger: Color,
     pub shadow_color: Color,
@@ -37,8 +38,9 @@ impl Palette {
             border_subtle: Color::from_rgb8(240, 240, 237),
             text_primary: Color::from_rgb8(24, 24, 27),
             text_secondary: Color::from_rgb8(92, 92, 98),
-            text_muted: Color::from_rgb8(146, 146, 152),
+            text_muted: Color::from_rgb8(100, 100, 108),
             accent: Color::from_rgb8(29, 108, 242),
+            accent_text: Color::from_rgb8(21, 82, 184),
             accent_soft: Color::from_rgb8(234, 242, 255),
             danger: Color::from_rgb8(220, 38, 38),
             shadow_color: Color::from_rgba8(15, 23, 42, 0.08),
@@ -57,9 +59,10 @@ impl Palette {
             border: Color::from_rgb8(46, 46, 52),
             border_subtle: Color::from_rgb8(38, 38, 44),
             text_primary: Color::from_rgb8(244, 244, 245),
-            text_secondary: Color::from_rgb8(161, 161, 170),
-            text_muted: Color::from_rgb8(113, 113, 122),
+            text_secondary: Color::from_rgb8(185, 185, 194),
+            text_muted: Color::from_rgb8(159, 159, 170),
             accent: Color::from_rgb8(59, 130, 246),
+            accent_text: Color::from_rgb8(145, 192, 255),
             accent_soft: Color::from_rgba8(59, 130, 246, 0.22),
             danger: Color::from_rgb8(239, 68, 68),
             shadow_color: Color::from_rgba8(0, 0, 0, 0.38),
@@ -241,7 +244,11 @@ pub fn icon_button_style(
             } else {
                 None
             },
-            text_color: if active { p.accent } else { p.text_secondary },
+            text_color: if active {
+                p.accent_text
+            } else {
+                p.text_secondary
+            },
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
@@ -266,7 +273,11 @@ pub fn layer_row_style(
             } else {
                 None
             },
-            text_color: if selected { p.accent } else { p.text_primary },
+            text_color: if selected {
+                p.accent_text
+            } else {
+                p.text_primary
+            },
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
@@ -311,7 +322,7 @@ pub fn pill_button_style(
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         if primary {
             button::Style {
-                background: Some(p.accent.into()),
+                background: Some(Color::from_rgb8(24, 96, 213).into()),
                 text_color: Color::WHITE,
                 border: Border {
                     color: Color::TRANSPARENT,
@@ -361,7 +372,11 @@ pub fn flat_input_style(p: Palette) -> impl Fn(&Theme, text_input::Status) -> te
         text_input::Style {
             background: p.bg_input.into(),
             border: Border {
-                color: if focused { p.accent } else { Color::TRANSPARENT },
+                color: if focused {
+                    p.accent
+                } else {
+                    Color::TRANSPARENT
+                },
                 width: if focused { 1.0 } else { 0.0 },
                 radius: 5.0.into(),
             },
@@ -369,6 +384,40 @@ pub fn flat_input_style(p: Palette) -> impl Fn(&Theme, text_input::Status) -> te
             placeholder: p.text_muted,
             value: p.text_primary,
             selection: p.accent_soft,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn luminance(c: Color) -> f32 {
+        let [r, g, b, _] = c.into_linear();
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    #[test]
+    fn muted_labels_meet_aa() {
+        for p in [Palette::light(), Palette::dark()] {
+            for fg in [luminance(p.text_muted), luminance(p.accent_text)] {
+                for bg in [
+                    p.bg_panel,
+                    p.bg_input,
+                    p.bg_header,
+                    p.bg_floating,
+                    p.bg_hover,
+                    p.bg_subtle,
+                    p.bg_selection,
+                ] {
+                    let mix = |a: f32, b: f32| a * bg.a + b * (1. - bg.a);
+                    let l = luminance(Color::from_rgb(
+                        mix(bg.r, p.bg_panel.r),
+                        mix(bg.g, p.bg_panel.g),
+                        mix(bg.b, p.bg_panel.b),
+                    ));
+                    let contrast = (l.max(fg) + 0.05) / (l.min(fg) + 0.05);
+                    assert!(contrast >= 4.5, "{contrast} on {bg:?}");
+                }
+            }
         }
     }
 }

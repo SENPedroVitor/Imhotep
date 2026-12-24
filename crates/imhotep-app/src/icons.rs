@@ -173,7 +173,11 @@ pub fn sun<'a>(size: f32, color: Color) -> svg::Svg<'a> {
 }
 
 pub fn moon<'a>(size: f32, color: Color) -> svg::Svg<'a> {
-    svg_icon(r#"<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>"#, size, color)
+    svg_icon(
+        r#"<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>"#,
+        size,
+        color,
+    )
 }
 
 pub fn layout_row<'a>(size: f32, color: Color) -> svg::Svg<'a> {
@@ -211,14 +215,6 @@ pub fn layout_free<'a>(size: f32, color: Color) -> svg::Svg<'a> {
 pub fn terminal<'a>(size: f32, color: Color) -> svg::Svg<'a> {
     svg_icon(
         r#"<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>"#,
-        size,
-        color,
-    )
-}
-
-pub fn download<'a>(size: f32, color: Color) -> svg::Svg<'a> {
-    svg_icon(
-        r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>"#,
         size,
         color,
     )
@@ -311,6 +307,14 @@ pub fn ruler<'a>(size: f32, color: Color) -> svg::Svg<'a> {
 pub fn magnet<'a>(size: f32, color: Color) -> svg::Svg<'a> {
     svg_icon(
         r#"<path d="m6 15-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15"/><path d="m5 8 4 4"/><path d="m12 15 4 4"/>"#,
+        size,
+        color,
+    )
+}
+
+pub fn save<'a>(size: f32, color: Color) -> svg::Svg<'a> {
+    svg_icon(
+        r#"<path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M7 3v6h9V3 M7 21v-8h10v8"/>"#,
         size,
         color,
     )

@@ -14,6 +14,10 @@ use vello::{Glyph, Scene};
 use crate::interaction::{selection_bounds, ResizeHandle, SmartGuide};
 use crate::{CanvasProps, StudioMode};
 
+fn selection_color(alpha: u8) -> Color {
+    Color::from_rgba8(29, 108, 242, alpha)
+}
+
 static FONT_SYSTEM: OnceLock<Mutex<FontSystem>> = OnceLock::new();
 static FONT_CACHE: OnceLock<Mutex<HashMap<cosmic_text::fontdb::ID, FontData>>> = OnceLock::new();
 
@@ -120,11 +124,11 @@ pub fn build_vello_scene(
             if let Some(r) = props.layout.get(&root.id) {
                 let (sx, sy) = cam.world_to_screen(r.x, r.y);
                 let label_color = if props.selected.contains(&root.id) {
-                    Color::from_rgba8(29, 108, 242, 255)
+                    selection_color(255)
                 } else if props.dark_canvas {
                     Color::from_rgba8(148, 148, 156, 255)
                 } else {
-                    Color::from_rgba8(120, 120, 124, 255)
+                    Color::from_rgba8(100, 100, 108, 255)
                 };
                 draw_simple_text(
                     &mut scene,
@@ -147,7 +151,7 @@ pub fn build_vello_scene(
 
     // 6. Selection outline, 8-point resize handles & rotation handle
     if let Some(sb) = selection_bounds(&props.selected, &props.layout) {
-        let accent = Color::from_rgba8(29, 108, 242, 255);
+        let accent = selection_color(255);
         let (x0, y0) = cam.world_to_screen(sb.x, sb.y);
         let (x1, y1) = cam.world_to_screen(sb.right(), sb.bottom());
         let sel_rect = Rect::new(x0, y0, x1, y1);
@@ -222,7 +226,7 @@ pub fn build_vello_scene(
                 let hover_col = if props.mode == StudioMode::Dev || props.alt_pressed {
                     Color::from_rgba8(244, 63, 94, 255)
                 } else {
-                    Color::from_rgba8(99, 102, 241, 180)
+                    selection_color(180)
                 };
                 scene.stroke(
                     &Stroke::new(1.2),
@@ -289,39 +293,15 @@ pub fn build_vello_scene(
         let (sx0, sy0) = cam.world_to_screen(x0.min(x1), y0.min(y1));
         let (sx1, sy1) = cam.world_to_screen(x0.max(x1), y0.max(y1));
         let r = Rect::new(sx0, sy0, sx1, sy1);
-        scene.fill(
-            Fill::NonZero,
-            dpr,
-            Color::from_rgba8(86, 91, 255, 32),
-            None,
-            &r,
-        );
-        scene.stroke(
-            &Stroke::new(1.0),
-            dpr,
-            Color::from_rgba8(86, 91, 255, 220),
-            None,
-            &r,
-        );
+        scene.fill(Fill::NonZero, dpr, selection_color(32), None, &r);
+        scene.stroke(&Stroke::new(1.0), dpr, selection_color(220), None, &r);
     }
     if let Some((x0, y0, x1, y1)) = overlay.draft_shape {
         let (sx0, sy0) = cam.world_to_screen(x0.min(x1), y0.min(y1));
         let (sx1, sy1) = cam.world_to_screen(x0.max(x1), y0.max(y1));
         let r = Rect::new(sx0, sy0, sx1, sy1);
-        scene.fill(
-            Fill::NonZero,
-            dpr,
-            Color::from_rgba8(86, 91, 255, 45),
-            None,
-            &r,
-        );
-        scene.stroke(
-            &Stroke::new(1.5),
-            dpr,
-            Color::from_rgba8(86, 91, 255, 255),
-            None,
-            &r,
-        );
+        scene.fill(Fill::NonZero, dpr, selection_color(45), None, &r);
+        scene.stroke(&Stroke::new(1.5), dpr, selection_color(255), None, &r);
     }
 
     // 11. Rulers
@@ -618,7 +598,8 @@ fn draw_avatar(
     };
     let fit = local_tf * Affine::scale_non_uniform(rw / 100.0, rh / 100.0);
     let root = Affine::new(frame.root);
-    let body = hex_to_vello_color(&frame.color, 1.0).unwrap_or(Color::from_rgba8(255, 106, 26, 255));
+    let body =
+        hex_to_vello_color(&frame.color, 1.0).unwrap_or(Color::from_rgba8(255, 106, 26, 255));
     let ink = hex_to_vello_color(&frame.ink, 1.0).unwrap_or(Color::from_rgba8(21, 21, 21, 255));
     let paths: HashMap<&str, (&str, bool)> = frame
         .paths
@@ -893,8 +874,8 @@ fn draw_vector_anchors(
     cam: crate::Camera,
     dpr: Affine,
 ) {
-    let accent = Color::from_rgba8(86, 91, 255, 255);
-    let handle_col = Color::from_rgba8(14, 165, 233, 255);
+    let accent = selection_color(255);
+    let handle_col = selection_color(255);
 
     if anchors.len() >= 2 {
         let mut p = BezPath::new();
