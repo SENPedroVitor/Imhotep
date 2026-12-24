@@ -1,3 +1,4 @@
+mod spatial;
 pub mod interaction;
 pub mod program;
 pub mod renderer;

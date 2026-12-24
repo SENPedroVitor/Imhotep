@@ -31,12 +31,19 @@ const allowed = new Set([
   "design_skills",
   "render_frame",
   "compare_frames",
+  "collab_state",
   "lint_design",
   "get_revision_history",
   "agent_cursor",
   "search_pinterest",
   ...(write
-    ? ["create_project", "create_screen", "apply_patch", "design_jsx"]
+    ? [
+        "create_project",
+        "create_screen",
+        "apply_patch",
+        "design_jsx",
+        "collab_merge",
+      ]
     : []),
 ]);
 const error = (id, message) =>

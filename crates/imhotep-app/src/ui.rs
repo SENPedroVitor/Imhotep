@@ -128,6 +128,8 @@ enum Message {
     CompareFrames,
     Compared(String, i64, (String, String), String),
     ExportAsset(&'static str),
+    ImportFile(PathBuf),
+    Imported(Result<String, String>),
     SwitchProject(String),
     NewProject,
     HoverLayer(Option<String>),
@@ -368,7 +370,13 @@ impl StudioApp {
             200
         };
         let timer = iced::time::every(Duration::from_millis(tick_ms)).map(|_| Message::Tick);
-        Subscription::batch([keys, timer])
+        let drops = iced::event::listen_with(|event, _, _| match event {
+            iced::Event::Window(iced::window::Event::FileDropped(file)) => {
+                Some(Message::ImportFile(file))
+            }
+            _ => None,
+        });
+        Subscription::batch([keys, timer, drops])
     }
 
     fn commit_document(&mut self, next: Document, summary: &str) {
@@ -915,7 +923,8 @@ impl StudioApp {
                 self.hub_tick();
                 self.presence.tick();
                 if self.motion_playing {
-                    self.motion_time_ms = (self.motion_time_ms + 16.) % imhotep_core::semantic::duration(&self.document);
+                    self.motion_time_ms = (self.motion_time_ms + 16.)
+                        % imhotep_core::semantic::duration(&self.document);
                 }
                 if self.hub.poll.elapsed().as_millis() < 350 {
                     return Task::none();
@@ -971,15 +980,18 @@ impl StudioApp {
                 }
             }
             Message::CompareFrames => {
-                let Some(pair) = self.frame_pair() else { return Task::none() };
+                let Some(pair) = self.frame_pair() else {
+                    return Task::none();
+                };
                 let doc = Arc::clone(&self.document);
                 let project = self.project_id.clone();
                 let rev = self.revision;
                 self.comparison = None;
                 self.status = "Comparando quadros…".into();
-                return Task::perform(async move {
-                    let result = match imhotep_export::compare_frames(&doc, &pair.0, &pair.1) {
-                        Ok(report) => format!(
+                return Task::perform(
+                    async move {
+                        let result = match imhotep_export::compare_frames(&doc, &pair.0, &pair.1) {
+                            Ok(report) => format!(
                             "SSIM   {:.5}\nPixels diferentes   {}\nSuavização estimada   {} px{}",
                             report["strict"]["ssim"].as_f64().unwrap_or_default(),
                             report["strict"]["mismatched"],
@@ -988,10 +1000,12 @@ impl StudioApp {
                                 "\nOs quadros têm tamanhos diferentes."
                             } else { "" }
                         ),
-                        Err(e) => e,
-                    };
-                    (project, rev, pair, result)
-                }, |(p,r,ids,result)| Message::Compared(p,r,ids,result));
+                            Err(e) => e,
+                        };
+                        (project, rev, pair, result)
+                    },
+                    |(p, r, ids, result)| Message::Compared(p, r, ids, result),
+                );
             }
             Message::Compared(project, rev, ids, result) => {
                 if project == self.project_id && rev == self.revision {
@@ -1047,6 +1061,37 @@ impl StudioApp {
                     Err(e) => self.status = format!("Erro ao exportar • {e}"),
                 }
             }
+            Message::ImportFile(file) => {
+                let ext = file
+                    .extension()
+                    .and_then(|v| v.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if !matches!(
+                    ext.as_str(),
+                    "html" | "htm" | "fig" | "jam" | "imhotep" | "svg" | "pen" | "json"
+                ) {
+                    self.status = "Formato não reconhecido".into();
+                    return Task::none();
+                }
+                let dir = self.data_dir.clone();
+                self.status = "Importando arquivo…".into();
+                return Task::perform(
+                    async move {
+                        crate::cli::import_file(&dir, file, None, 1280, 900)
+                            .map(|r| r.id)
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::Imported,
+                );
+            }
+            Message::Imported(result) => match result {
+                Ok(id) => {
+                    self.status = "Arquivo importado".into();
+                    return self.update(Message::SwitchProject(id));
+                }
+                Err(e) => self.status = format!("Erro ao importar: {e}"),
+            },
             Message::SwitchProject(pid) => {
                 if let Ok(store) = SqliteStore::open(&self.data_dir) {
                     if let Ok(rec) = store.get(&pid) {
@@ -2550,13 +2595,17 @@ impl StudioApp {
 
     /// Paper-style Right Inspector (276px): airy 1px-divided sections, compact prefix inputs,
     /// live color swatches, Flex direction icon strip, Radius slider, Blending, and Effects.
-    fn frame_pair(&self) -> Option<(String,String)> {
-        if self.selected.len() != 2 { return None; }
+    fn frame_pair(&self) -> Option<(String, String)> {
+        if self.selected.len() != 2 {
+            return None;
+        }
         let mut frames = self.selected.iter().filter(|id| {
-            self.document.node(id).is_some_and(|n| n.node_type == NodeType::Frame)
+            self.document
+                .node(id)
+                .is_some_and(|n| n.node_type == NodeType::Frame)
         });
-        let (a,b) = (frames.next()?.clone(),frames.next()?.clone());
-        Some(if a < b { (a,b) } else { (b,a) })
+        let (a, b) = (frames.next()?.clone(), frames.next()?.clone());
+        Some(if a < b { (a, b) } else { (b, a) })
     }
 
     fn view_right_inspector<'a>(&'a self, p: Palette) -> Element<'a, Message> {
@@ -2589,12 +2638,17 @@ impl StudioApp {
             StudioMode::Design => {
                 if let Some(n) = self.primary_selected() {
                     if let Some(pair) = self.frame_pair() {
-                        col = col.push(button(text("Comparar quadros").size(13))
-                            .padding([8,14]).style(icon_button_style(p, false))
-                            .on_press(Message::CompareFrames));
+                        col = col.push(
+                            button(text("Comparar quadros").size(13))
+                                .padding([8, 14])
+                                .style(icon_button_style(p, false))
+                                .on_press(Message::CompareFrames),
+                        );
                         if let Some((project, rev, ids, result)) = &self.comparison {
-                            if project == &self.project_id && *rev == self.revision && *ids == pair {
-                                col = col.push(text(result.as_str()).size(12).color(p.text_primary));
+                            if project == &self.project_id && *rev == self.revision && *ids == pair
+                            {
+                                col =
+                                    col.push(text(result.as_str()).size(12).color(p.text_primary));
                             }
                         }
                     }

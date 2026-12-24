@@ -166,9 +166,16 @@ fn configure(which: String, data: PathBuf) -> String {
     }
 }
 impl Hub {
-    pub fn preview(&self, project: &str, revision: i64) -> Option<Arc<imhotep_canvas::DesignPreview>> {
+    pub fn preview(
+        &self,
+        project: &str,
+        revision: i64,
+    ) -> Option<Arc<imhotep_canvas::DesignPreview>> {
         let draft = self.draft.as_ref()?;
-        if draft.project != project || draft.revision != revision || draft.arrived.elapsed().as_secs() >= 30 {
+        if draft.project != project
+            || draft.revision != revision
+            || draft.arrived.elapsed().as_secs() >= 30
+        {
             return None;
         }
         draft.layer.clone()
@@ -300,8 +307,10 @@ impl StudioApp {
             else {
                 continue;
             };
-            if !matches!(kind, "jsx" | "activity" | "cursor" | "hello" | "pins" | "reply")
-                || id.len() != 36
+            if !matches!(
+                kind,
+                "jsx" | "activity" | "cursor" | "hello" | "pins" | "reply"
+            ) || id.len() != 36
                 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
             {
                 continue;
@@ -338,24 +347,38 @@ impl StudioApp {
             };
             match kind {
                 "jsx" if v["project"] == self.project_id && v["revision"] == self.revision => {
-                    let Some(time) = v["time"].as_u64() else { continue };
+                    let Some(time) = v["time"].as_u64() else {
+                        continue;
+                    };
                     if h.draft.as_ref().is_some_and(|d| d.time >= time) {
                         continue;
                     }
                     let layer = if v["nodes"].is_null() {
                         None
                     } else {
-                        let Ok(nodes) = serde_json::from_value::<Vec<Node>>(v["nodes"].clone()) else { continue };
-                        if nodes.is_empty() || nodes.len() > 512 { continue }
+                        let Ok(nodes) = serde_json::from_value::<Vec<Node>>(v["nodes"].clone())
+                        else {
+                            continue;
+                        };
+                        if nodes.is_empty() || nodes.len() > 512 {
+                            continue;
+                        }
                         let mut doc = Document::blank("Prévia JSX");
                         doc.nodes = nodes;
                         doc.pages = self.document.pages.clone();
-                        let Ok(document) = imhotep_core::validate_document(doc) else { continue };
+                        let Ok(document) = imhotep_core::validate_document(doc) else {
+                            continue;
+                        };
                         let layout = compute_layout(&document);
-                        Some(Arc::new(imhotep_canvas::DesignPreview {document,layout}))
+                        Some(Arc::new(imhotep_canvas::DesignPreview { document, layout }))
                     };
-                    h.draft = Some(Draft {time, arrived: Instant::now(), project: self.project_id.clone(),
-                        revision: self.revision, layer});
+                    h.draft = Some(Draft {
+                        time,
+                        arrived: Instant::now(),
+                        project: self.project_id.clone(),
+                        revision: self.revision,
+                        layer,
+                    });
                 }
                 "activity" if v["project"].is_null() || v["project"] == self.project_id => {
                     self.presence.event(&v)
@@ -597,6 +620,8 @@ impl StudioApp {
                             .on_press(Message::NewProject)
                     ]
                     .align_y(Alignment::Center),
+                    text("Arraste um arquivo HTML, FIG, JAM, SVG, PEN ou Imhotep para abrir um novo projeto.").size(13),
+                    text(self.status.clone()).size(12).color(p.text_muted),
                     text(format!(
                         "{} projetos locais    /    {}",
                         self.projects.len(),

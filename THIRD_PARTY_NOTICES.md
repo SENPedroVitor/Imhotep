@@ -86,3 +86,9 @@ SOFTWARE.
 ```
 
 As variantes TTF de Inter, JetBrains Mono e Newsreader vêm de google/fonts (ofl/inter, ofl/jetbrainsmono e ofl/newsreader). Os arquivos Bold são instâncias estáticas do peso 700 geradas com FontTools para os renderizadores Rust. Newsreader.woff2 é a versão comprimida para a interface web.
+
+## Importadores e sessões
+
+- Copyright (c) 2026 Danila Poyarkov and OpenPencil contributors. [MIT](licenses/OpenPencil-MIT.txt). Usamos @open-pencil/fig, @open-pencil/kiwi, @open-pencil/std e @open-pencil/html-engine 0.19.0. O binário WASM é distribuído sem alterações. Consulte [avisos e fontes do WASM](licenses/OpenPencil-HTML-WASM.md), [Kiwi](licenses/Kiwi-NOTICE.txt) e [dependências de importação e colaboração](licenses/Import-Collab-dependencies.txt).
+- Em vendor/open-pencil/harness, service.ts, protocol.ts, backends/types.ts e session-store.ts vêm da [mesma revisão MIT do OpenPencil](https://github.com/open-pencil/open-pencil/tree/adb01fe78c116e9e8b61d425e38c6bd8942c66ad/packages/harness/src). Adaptamos os identificadores de protocolo para Codex e read-only e substituímos a gravação atômica pelo módulo local atomic.ts. O adaptador em scripts/harness.ts é do Imhotep.
+- A grade espacial é implementação própria em Rust inspirada no Desigma. A colaboração usa Yrs no binário e Yjs nos testes de interoperabilidade.

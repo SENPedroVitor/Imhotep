@@ -12,6 +12,10 @@ O Imhotep usa código dos dois projetos no Studio. A interface, o documento e o 
 | --- | --- | --- |
 | [Desigma](https://github.com/deepfounder-ai/desigma/tree/f79d7cfb8559869a96b637f69c62e67b3086848e/crates/desigma-diff) · Copyright (c) 2026 Deep Founder and the desigma contributors · [MIT](licenses/Desigma-MIT.txt) | [desigma-diff](vendor/desigma-diff), comparação de pixels, detecção de suavização e SSIM | Selecione dois quadros na aba Design e clique em **Comparar quadros** no inspetor. O inspetor mostra SSIM, pixels diferentes e a estimativa de suavização. Também disponível por MCP e CLI. |
 | [OpenPencil](https://github.com/open-pencil/open-pencil/tree/adb01fe78c116e9e8b61d425e38c6bd8942c66ad/packages/design-jsx/src/streaming) · Copyright (c) 2026 Danila Poyarkov and OpenPencil contributors · [MIT](licenses/OpenPencil-MIT.txt) | [Parser de prévia Design JSX](vendor/open-pencil/streaming) com adaptador do Imhotep | O agente chama `design_jsx` para mostrar camadas no canvas e gravar o desenho completo em uma revisão. O pacote portátil inclui o Bun e o leitor JSX. |
+| [OpenPencil 0.19.0](https://github.com/open-pencil/open-pencil) · [MIT](licenses/OpenPencil-MIT.txt) | Importação binária FIG/Kiwi e HTML Engine em WebAssembly para converter HTML estático em camadas editáveis. |
+| [OpenPencil Harness](https://github.com/open-pencil/open-pencil/tree/adb01fe78c116e9e8b61d425e38c6bd8942c66ad/packages/harness) · [MIT](licenses/OpenPencil-MIT.txt) | Gerenciamento e retomada de sessões com adaptador local para a CLI do Codex. |
+
+O canvas usa um índice espacial em Rust para localizar camadas sob o cursor. A ponte MCP troca atualizações Yjs v1 por campo usando Yrs. Veja [importação, limites e colaboração](PONTE.md#importar-e-colaborar) e [sessões do Codex](PONTE.md#sessões-do-codex).
 
 Consulte [proveniência e alterações](THIRD_PARTY_NOTICES.md) e [exemplos para agentes](PONTE.md#desenho-progressivo-e-comparação). A distribuição inclui os avisos em `licenses/`. A integração cobre esses módulos específicos. Não inclui os editores completos, os serviços de nuvem ou as marcas dos projetos.
 

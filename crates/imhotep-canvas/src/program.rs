@@ -9,7 +9,7 @@ use imhotep_core::vector::{VectorAnchor, VectorContour};
 use imhotep_layout::ComputedRect;
 
 use crate::interaction::{
-    compute_smart_snap, hit_test_handle, hit_test_node, selection_bounds, Camera, ResizeHandle,
+    compute_smart_snap, hit_test_handle, selection_bounds, Camera, ResizeHandle,
 };
 use crate::renderer::VelloCanvasPrimitive;
 use crate::scene::OverlayState;
@@ -119,6 +119,7 @@ enum DragMode {
 
 #[derive(Debug, Default)]
 pub struct CanvasWidgetState {
+    index: crate::spatial::SpatialIndex,
     drag: Option<DragMode>,
     overlay: OverlayState,
     modifiers: Modifiers,
@@ -245,7 +246,7 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
                 }
 
                 if self.props.tool == CanvasTool::Comment {
-                    let hit = hit_test_node(
+                    let hit = state.index.hit(
                         &self.props.document,
                         &self.props.layout,
                         &self.props.active_page,
@@ -269,7 +270,7 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
 
                 // Prototype mode: drag from a node to connect to a frame
                 if self.props.mode == StudioMode::Prototype {
-                    if let Some(hit) = hit_test_node(
+                    if let Some(hit) = state.index.hit(
                         &self.props.document,
                         &self.props.layout,
                         &self.props.active_page,
@@ -306,7 +307,7 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
 
                 // Hit-test node
                 let deep = state.modifiers.control() || state.modifiers.command();
-                if let Some(hit_id) = hit_test_node(
+                if let Some(hit_id) = state.index.hit(
                     &self.props.document,
                     &self.props.layout,
                     &self.props.active_page,
@@ -489,7 +490,7 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
                 }
 
                 // Hover update
-                let hit = hit_test_node(
+                let hit = state.index.hit(
                     &self.props.document,
                     &self.props.layout,
                     &self.props.active_page,

@@ -1,3 +1,7 @@
+import * as Y from "yjs";
+import { sample } from "./fig-sample.mjs";
+import { runHarness } from "./harness.ts";
+import { writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -59,6 +63,83 @@ try {
   });
   assert.equal(compare.strict.mismatched, 0);
   assert.equal(compare.strict.ssim, 1);
+  const snap = call("collab_state", { projectId: id });
+  function delta(key, v) {
+    const d = new Y.Doc();
+    Y.applyUpdate(d, Buffer.from(snap.update, "base64"));
+    const vec = Y.encodeStateVector(d);
+    d.getMap("fields").set("jsx-draft-0:" + key, JSON.stringify(v));
+    return Buffer.from(Y.encodeStateAsUpdate(d, vec)).toString("base64");
+  }
+  const send = (op, updates, fail = false) =>
+    call(
+      "collab_merge",
+      { ...args, operationId: op, baseRevision: snap.baseRevision, updates },
+      fail,
+    );
+  send("change-x", [delta("x", 81)]);
+  const later = send("change-y", [delta("y", 76), delta("width", 420)]);
+  assert.equal(later.revision, saved.revision + 2);
+  const merged = new Y.Doc();
+  Y.applyUpdate(
+    merged,
+    Buffer.from(call("collab_state", { projectId: id }).update, "base64"),
+  );
+  for (const [key, v] of Object.entries({ x: 81, y: 76, width: 420 }))
+    assert.equal(
+      JSON.parse(merged.getMap("fields").get("jsx-draft-0:" + key)),
+      v,
+    );
+  send("conflict", [delta("x", 82)], true);
+  send("protected", [delta("id", "new")], true);
+  const cli = (...argv) =>
+    execFileSync(bin, ["--data-dir", dir, "cli", ...argv], {
+      encoding: "utf8",
+    });
+  for (const [filename, data, label] of [
+    ["test.fig", await sample(), "Olá"],
+    ["test.html", "<style>body{display:flex}</style><div>Teste</div>", "Teste"],
+  ]) {
+    const path = join(dir, filename);
+    writeFileSync(path, data);
+    const project = JSON.parse(cli("import", path, "--width", "390"));
+    assert(project.document.nodes.some((n) => n.text === label));
+    const out = path + ".imhotep";
+    cli("save", project.id, out);
+    assert.deepEqual(
+      JSON.parse(cli("import", out)).document.nodes,
+      project.document.nodes,
+    );
+  }
+  const fake = join(dir, "mock-codex");
+  writeFileSync(
+    fake,
+    `#!/usr/bin/env bun
+const prompt=await Bun.stdin.text()
+if(!prompt.includes("test-input")||Bun.argv.includes("resume")!==prompt.includes("expect-resume"))process.exit(2)
+console.log(JSON.stringify({type:"thread.started",thread_id:"fake-thread"}))
+console.log(JSON.stringify({type:"turn.completed"}))
+`,
+    { mode: 0o700 },
+  );
+  const opts = {
+    directory: dir,
+    projectId: id,
+    session: "test",
+    prompt: "test-input",
+  };
+  const events = [];
+  const run = (extra = {}) =>
+    runHarness({ ...opts, ...extra }, fake, (e) => events.push(e));
+  await run();
+  await run({ prompt: "test-input expect-resume" });
+  await run({ forget: true });
+  await run();
+  assert.deepEqual(
+    events.filter((e) => e.type === "imhotep.session").map((e) => e.isResume),
+    [false, true, false],
+  );
+  console.log("Yjs, FIG, HTML, .imhotep e sessões simuladas OK");
   call(
     "design_jsx",
     { ...args, operationId: "stale", chunks, mode: "commit" },

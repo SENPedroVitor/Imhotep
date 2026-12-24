@@ -40,13 +40,16 @@
     "@babel/parser": "7.28.5",
     "@lezer/common": "1.5.7",
     "@lezer/javascript": "1.5.8",
+    "@open-pencil/fig": "0.19.0",
+    "@open-pencil/html-engine": "0.19.0",
     "acorn": "8.19.2",
     "entities": "9.0.0",
     "fontkit": "^2.0.4",
     "paper": "^0.12.18",
     "playwright-core": "1.64.1",
     "prettier": "^3.9.10",
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.5",
+    "yjs": "13.6.27"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^5.3.0",

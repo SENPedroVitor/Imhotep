@@ -90,3 +90,20 @@ Abra o projeto no Studio e conecte um cliente MCP à mesma pasta de dados. Consu
 A raiz é Frame. O subconjunto inclui Frame, Text, Rectangle, Ellipse, Card, Navigation, Button, Input e Avatar. Use valores literais e propriedades de geometria, fill, radius, layout, gap, padding, fontFamily, fontSize, fontWeight, text, color, preset e placeholder. Não são executados scripts JSX. Limites de 64 trechos, 128000 bytes e 512 camadas por chamada. A ponte HTTP só expõe design_jsx quando IMHOTEP_ALLOW_EDITS=1. O MCP local por stdio já permite edição.
 
 Os pacotes portáteis incluem o motor em engine/scripts/design-jsx.js. Em desenvolvimento rode bun install --frozen-lockfile e mantenha Bun no PATH. Os avisos de licença acompanham o pacote em licenses e THIRD_PARTY_NOTICES.md.
+
+## Importar e colaborar
+
+Arraste um arquivo para a janela ou execute `imhotep cli import pagina.html --width 390 --height 844` ou `imhotep cli import tela.fig`. Cada importação cria um projeto. O leitor HTML usa layout estático offline, sem executar scripts ou baixar recursos. O leitor FIG/Kiwi converte páginas, quadros, formas básicas, texto e preenchimentos sólidos. Vetores complexos, componentes, efeitos, imagens e fontes podem perder detalhes. Os conversores limitam a entrada a 32 MiB e o resultado a 2.000 camadas.
+
+Para edição concorrente, chame `collab_state` com projectId e aplique o update base64 a um novo Y.Doc usando Y.applyUpdate. Guarde Y.encodeStateVector(doc) antes de editar. No mapa fields, altere chaves existentes como `camada-1:x` com valores em JSON.stringify. Codifique Y.encodeStateAsUpdate(doc, vetor) em base64. Envie até 32 deltas da mesma base para `collab_merge` com projectId, author, operationId, baseRevision e updates. Alterações independentes preservam edições locais. Conflitos com alterações locais no mesmo campo exigem nova leitura. Atualize a base após cada lote. Use apply_patch para mudar a estrutura. A ponte HTTP só permite a escrita com IMHOTEP_ALLOW_EDITS=1. O transporte é MCP, sem servidor de salas Yjs.
+
+## Sessões do Codex
+
+Com Codex CLI autenticado no PATH e o MCP imhotep configurado para a mesma pasta de dados, execute no diretório de trabalho desejado
+
+```sh
+echo "Analise o layout" | imhotep cli harness ID_DO_PROJETO --session studio
+imhotep cli harness ID_DO_PROJETO --session studio --forget
+```
+
+Repita o primeiro comando com outra mensagem para retomar a conversa. O Harness chama codex exec em modo read-only para o sistema de arquivos e emite eventos JSON por linha. As permissões das ferramentas MCP são independentes. O prompt segue para o provedor configurado no Codex. O Imhotep guarda a referência local da conversa por projeto e sessão. O segundo comando apaga apenas essa referência. O Harness inicia por comando explícito e não assume sessões SSH ou do aplicativo Codex.

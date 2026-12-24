@@ -52,9 +52,21 @@ pub enum CliAction {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
-    /// Importa arquivo .svg, .fig/.json (Figma), .pen ou .imhotep como novo projeto
+    /// Sessão persistente do Codex. O prompt é lido de stdin.
+    Harness {
+        project_id: String,
+        #[arg(long, default_value = "studio")]
+        session: String,
+        #[arg(long)]
+        forget: bool,
+    },
+    /// Importa arquivo .html, .svg, .fig/.json (Figma), .pen ou .imhotep como novo projeto
     Import {
         file: PathBuf,
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+        #[arg(long, default_value_t = 900)]
+        height: u32,
         #[arg(long)]
         name: Option<String>,
     },
@@ -86,10 +98,7 @@ pub enum AvatarAction {
         size: f64,
     },
     /// Importa um JSON open-bot-avatar v1 para o projeto
-    Import {
-        project_id: String,
-        file: PathBuf,
-    },
+    Import { project_id: String, file: PathBuf },
     /// Exporta a definição JSON v1 de um mascote
     Export {
         project_id: String,
@@ -181,28 +190,31 @@ pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error:
                 println!("{code}");
             }
         }
-        CliAction::Import { file, name } => {
-            let stem = name.clone().unwrap_or_else(|| {
-                file.file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Importado")
-                    .to_string()
-            });
-            let ext = file
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_lowercase();
-            let mut doc = match ext.as_str() {
-                "imhotep" => load_imhotep(&file)?,
-                "svg" => import_svg(&stem, &fs::read_to_string(&file)?)?,
-                "pen" => import_pen_json(&stem, &fs::read_to_string(&file)?)?,
-                _ => import_figma_json(&fs::read_to_string(&file)?)?,
-            };
-            if let Some(title) = name {
-                doc.name = title;
+        CliAction::Harness {
+            project_id,
+            session,
+            forget,
+        } => {
+            store.get(&project_id)?;
+            let mut prompt = String::new();
+            if !forget {
+                use std::io::Read;
+                std::io::stdin().take(128001).read_to_string(&mut prompt)?;
+                if prompt.trim().is_empty() || prompt.len() > 128000 {
+                    return Err("Informe uma instrução de até 128000 bytes em stdin".into());
+                }
             }
-            let rec = store.create(&stem, Some(doc))?;
+            imhotep_mcp::harness(
+                &serde_json::json!({"projectId":project_id,"session":session,"forget":forget,"prompt":prompt,"directory":data_dir.canonicalize()?}),
+            )?;
+        }
+        CliAction::Import {
+            file,
+            name,
+            width,
+            height,
+        } => {
+            let rec = import_file(data_dir, file, name, width, height)?;
             println!("{}", serde_json::to_string_pretty(&rec)?);
         }
         CliAction::Save { project_id, out } => {
@@ -274,10 +286,7 @@ fn run_avatar(store: &SqliteStore, action: AvatarAction) -> Result<(), Box<dyn s
             out,
         } => {
             let rec = store.get(&project_id)?;
-            let node = rec
-                .document
-                .node(&node_id)
-                .ok_or("Nó não encontrado")?;
+            let node = rec.document.node(&node_id).ok_or("Nó não encontrado")?;
             let props = node.avatar.as_ref().ok_or("O nó não é um mascote")?;
             fs::write(&out, export_avatar_json(&props.definition(&node.name)))?;
             println!("Exportado em {}", out.display());
@@ -289,10 +298,7 @@ fn run_avatar(store: &SqliteStore, action: AvatarAction) -> Result<(), Box<dyn s
             out,
         } => {
             let rec = store.get(&project_id)?;
-            let node = rec
-                .document
-                .node(&node_id)
-                .ok_or("Nó não encontrado")?;
+            let node = rec.document.node(&node_id).ok_or("Nó não encontrado")?;
             let props = node.avatar.as_ref().ok_or("O nó não é um mascote")?;
             if format.eq_ignore_ascii_case("svg") {
                 fs::write(&out, render_avatar_svg(&node.name, props, Some(256.0))?)?;
@@ -303,4 +309,52 @@ fn run_avatar(store: &SqliteStore, action: AvatarAction) -> Result<(), Box<dyn s
         }
     }
     Ok(())
+}
+
+pub fn import_file(
+    data_dir: &Path,
+    file: PathBuf,
+    name: Option<String>,
+    width: u32,
+    height: u32,
+) -> Result<imhotep_storage::ProjectRecord, Box<dyn std::error::Error>> {
+    let store = SqliteStore::open(data_dir)?;
+    let stem = name.clone().unwrap_or_else(|| {
+        file.file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Importado")
+            .to_string()
+    });
+    let ext = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let mut doc = match ext.as_str() {
+        "html" | "htm" | "fig" | "jam" => {
+            if fs::metadata(&file)?.len() > 32 * 1024 * 1024 {
+                return Err("Máximo de 32 MiB".into());
+            }
+            let bytes = fs::read(&file)?;
+            if ext == "fig" && bytes.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{') {
+                import_figma_json(std::str::from_utf8(&bytes)?)?
+            } else {
+                let format = if matches!(ext.as_str(), "fig" | "jam") {
+                    "fig"
+                } else {
+                    "html"
+                };
+                imhotep_mcp::import_source(&bytes, format, width, height)?
+            }
+        }
+        "imhotep" => load_imhotep(&file)?,
+        "svg" => import_svg(&stem, &fs::read_to_string(&file)?)?,
+        "pen" => import_pen_json(&stem, &fs::read_to_string(&file)?)?,
+        _ => import_figma_json(&fs::read_to_string(&file)?)?,
+    };
+    if name.is_some() || matches!(ext.as_str(), "fig" | "jam" | "html" | "htm") {
+        doc.name = stem.clone();
+    }
+    let rec = store.create(&stem, Some(doc))?;
+    Ok(rec)
 }

@@ -33,9 +33,12 @@ fn parse(chunks: &Value, commit: bool) -> Result<Value, String> {
     {
         return Err("JSX inválido ou muito longo".into());
     }
+    invoke("design-jsx", &json!({"chunks":chunks,"commit":commit}))
+}
+fn worker(name: &str) -> Result<Command, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let engine = exe.parent().ok_or("Pasta inválida")?.join("engine");
-    let script = engine.join("scripts/design-jsx.js");
+    let script = engine.join(format!("scripts/{name}.js"));
     let (runtime, entry) = if script.is_file() {
         (
             engine.join(if cfg!(windows) { "bun.exe" } else { "bun" }),
@@ -44,11 +47,13 @@ fn parse(chunks: &Value, commit: bool) -> Result<Value, String> {
     } else {
         (
             "bun".into(),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/design-jsx.ts"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../scripts/{name}.ts")),
         )
     };
     if !entry.is_file() {
-        return Err("Instale o pacote completo com engine/scripts/design-jsx.js".into());
+        return Err(format!(
+            "Instale o pacote completo com engine/scripts/{name}.js"
+        ));
     }
     let mut command = Command::new(runtime);
     #[cfg(windows)]
@@ -56,20 +61,57 @@ fn parse(chunks: &Value, commit: bool) -> Result<Value, String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    let mut child = command
+    command
         .current_dir(entry.parent().unwrap())
         .arg("--no-env-file")
-        .arg(entry)
+        .arg(entry);
+    Ok(command)
+}
+pub fn harness(request: &Value) -> Result<(), String> {
+    let mut child = worker("harness")?
+        .current_dir(std::env::current_dir().map_err(|e| e.to_string())?)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(request.to_string().as_bytes())
+        .map_err(|e| e.to_string())?;
+    if !child.wait().map_err(|e| e.to_string())?.success() {
+        return Err("Falha no Harness".into());
+    }
+    Ok(())
+}
+pub fn import_source(
+    data: &[u8],
+    format: &str,
+    width: u32,
+    height: u32,
+) -> Result<Document, String> {
+    if data.len() > 32 * 1024 * 1024 {
+        return Err("Máximo de 32 MiB".into());
+    }
+    let parsed = invoke(
+        "import-design",
+        &json!({"format":format,"width":width,"height":height,"data":base64::engine::general_purpose::STANDARD.encode(data)}),
+    )?;
+    imhotep_core::validate_document(serde_json::from_value(parsed).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())
+}
+fn invoke(name: &str, request: &Value) -> Result<Value, String> {
+    let mut child = worker(name)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Motor JSX: {e}"))?;
-    let sent = child.stdin.take().unwrap().write_all(
-        json!({"chunks":chunks,"commit":commit})
-            .to_string()
-            .as_bytes(),
-    );
+        .map_err(|e| format!("Motor {name}: {e}"))?;
+    let sent = child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(request.to_string().as_bytes());
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr)

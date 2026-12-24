@@ -49,3 +49,23 @@ const result = await Bun.build({
 });
 if (!result.success)
   throw new AggregateError(result.logs, "Falha ao empacotar o motor JSX");
+
+// Resolve OpenPencil's compiled "import" exports (its Bun source uses ?raw).
+// The ESM bundles still execute on the portable Bun runtime.
+const tools = await Bun.build({
+  entrypoints: ["scripts/import-design.ts", "scripts/harness.ts"],
+  target: "node",
+  format: "esm",
+  outdir: join(dest, "engine", "scripts"),
+  minify: true,
+});
+if (!tools.success)
+  throw new AggregateError(tools.logs, "Motores de importação e sessões");
+const assets = join(dest, "engine", "assets");
+await mkdir(assets, { recursive: true });
+for (const f of ["Inter.ttf", "Newsreader.ttf", "JetBrainsMono.ttf"])
+  await copyFile(join("public/fonts", f), join(assets, f));
+await copyFile(
+  "node_modules/@open-pencil/html-engine/wasm/html-engine.wasm",
+  join(assets, "html-engine.wasm"),
+);
