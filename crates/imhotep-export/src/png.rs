@@ -17,6 +17,11 @@ pub fn render_png_scaled(
     scale: f32,
 ) -> ExportResult<Vec<u8>> {
     let scale = scale.clamp(0.25, 4.0);
+    if let Some(fid) = frame_id {
+        if doc.node(fid).is_none() {
+            return Err(ExportError::MissingNode(fid.to_string()));
+        }
+    }
     let svg_str = render_svg(doc, frame_id);
 
     let mut opt = Options::default();

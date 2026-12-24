@@ -2011,6 +2011,7 @@ name = "imhotep-export"
 version = "0.8.0"
 dependencies = [
  "base64",
+ "cosmic-text",
  "imhotep-core",
  "imhotep-layout",
  "resvg",

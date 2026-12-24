@@ -167,7 +167,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "render_frame",
-            "description": "Renderiza um frame (ou documento) para PNG nativo (base64) sem navegador.",
+            "description": "Renderiza um frame (ou a primeira página do documento) para PNG nativo (base64) sem navegador. frameId inexistente retorna erro.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -579,6 +579,13 @@ fn call_tool(store: &SqliteStore, name: &str, args: &Value) -> Result<Value, Str
             let pid = str_arg("projectId")?;
             let frame_id = args.get("frameId").and_then(Value::as_str);
             let rec = store.get(pid).map_err(|e| e.to_string())?;
+            if let Some(fid) = frame_id {
+                if rec.document.node(fid).is_none() {
+                    return Err(format!(
+                        "frameId '{fid}' não existe neste documento. Consulte describe_document ou get_document_tree para listar os frames disponíveis."
+                    ));
+                }
+            }
             let png_bytes = render_png(&rec.document, frame_id).map_err(|e| e.to_string())?;
             let b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
             Ok(json!({
@@ -980,6 +987,23 @@ mod tests {
         .unwrap();
         assert_eq!(png["result"]["content"][0]["mimeType"], "image/png");
         assert!(png["result"]["content"][0]["data"].as_str().unwrap().len() > 200);
+
+        let missing = handle_rpc_message(
+            &store,
+            &json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "render_frame", "arguments": {"projectId": proj.id, "frameId": "frame-inexistente"}}}),
+        )
+        .unwrap();
+        assert_eq!(missing["result"]["isError"], true);
+        let err = missing["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(err.contains("frame-inexistente"));
+        assert!(err.contains("não existe"));
+
+        let whole = handle_rpc_message(
+            &store,
+            &json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "render_frame", "arguments": {"projectId": proj.id}}}),
+        )
+        .unwrap();
+        assert_eq!(whole["result"]["content"][0]["mimeType"], "image/png");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
