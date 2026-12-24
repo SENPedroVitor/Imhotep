@@ -1,7 +1,8 @@
 use crate::model::{format_hex_color, parse_hex_color, Animation, Easing, Keyframe};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct AnimatedValues {
+    pub scale: Option<f64>,
     pub x: Option<f64>,
     pub y: Option<f64>,
     pub width: Option<f64>,
@@ -131,6 +132,7 @@ pub fn evaluate_animation(anim: &Animation, time_ms: f64) -> AnimatedValues {
     };
 
     AnimatedValues {
+        scale: interp_f64(|k| k.scale),
         x: interp_f64(|k| k.x),
         y: interp_f64(|k| k.y),
         width: interp_f64(|k| k.width),

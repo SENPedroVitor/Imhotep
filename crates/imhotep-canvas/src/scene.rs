@@ -76,14 +76,25 @@ pub fn build_vello_scene(
         draw_grid(&mut scene, props, viewport_w, viewport_h, scale_factor);
     }
 
-    // 3. Evaluate active animations if time > 0
+    // Scrub the timeline in Motion mode, otherwise follow live agent events.
     let mut anim_overrides = HashMap::new();
-    if props.animation_time_ms > 0.0 {
-        for anim in &props.document.animations {
-            anim_overrides.insert(
-                anim.node_id.clone(),
-                evaluate_animation(anim, props.animation_time_ms),
-            );
+    for (node, anim, playback) in imhotep_core::semantic::tracks(&props.document) {
+        let elapsed = if props.mode == crate::StudioMode::Motion {
+            props.animation_time_ms
+        } else if let Some(trigger) = playback.trigger.as_deref() {
+            if !imhotep_core::semantic::EVENTS.contains(&(trigger, props.agent_state))
+                || props.agent_state == Default::default()
+            {
+                continue;
+            }
+            props.agent_elapsed_ms
+        } else {
+            continue;
+        };
+        if let Some(t) = playback.time(anim, elapsed) {
+            let mut track = anim.clone();
+            track.loop_anim = false;
+            anim_overrides.insert(node.id.clone(), evaluate_animation(&track, t));
         }
     }
 
@@ -122,6 +133,7 @@ pub fn build_vello_scene(
             root,
             &props.layout,
             &anim_overrides,
+            props.agent_state,
             world_to_phys,
         );
         // Frame title label above top-level frames (Paper/Figma-style)
@@ -355,6 +367,7 @@ fn draw_node_recursive(
     node: &Node,
     layout: &HashMap<String, ComputedRect>,
     anim_overrides: &HashMap<String, imhotep_core::motion::AnimatedValues>,
+    agent_state: imhotep_core::avatar::AvatarState,
     world_to_phys: Affine,
 ) {
     if !node.visible {
@@ -380,6 +393,10 @@ fn draw_node_recursive(
         .clamp(0.0, 1.0) as f32;
 
     let mut local_tf = world_to_phys * Affine::translate((rx, ry));
+    if let Some(scale) = anim.and_then(|a| a.scale) {
+        local_tf = local_tf * Affine::translate((rw / 2., rh / 2.)) * Affine::scale(scale)
+            * Affine::translate((-rw / 2., -rh / 2.));
+    }
     if rot.abs() > 1e-4 {
         local_tf = local_tf
             * Affine::translate((rw / 2.0, rh / 2.0))
@@ -446,7 +463,11 @@ fn draw_node_recursive(
         }
         NodeType::Avatar => {
             if let Some(props) = node.avatar.as_ref() {
-                draw_avatar(scene, &node.name, props, rw, rh, local_tf);
+                let mut avatar = props.clone();
+                if node.semantic.as_ref().is_some_and(|s| s.agent) {
+                    avatar.state = agent_state;
+                }
+                draw_avatar(scene, &node.name, &avatar, rw, rh, local_tf);
             }
         }
         NodeType::Icon => {
@@ -503,7 +524,7 @@ fn draw_node_recursive(
                         continue;
                     }
                 }
-                draw_node_recursive(scene, doc, child, layout, anim_overrides, world_to_phys);
+                draw_node_recursive(scene, doc, child, layout, anim_overrides, agent_state, world_to_phys);
             }
             if active_mask {
                 scene.pop_layer();

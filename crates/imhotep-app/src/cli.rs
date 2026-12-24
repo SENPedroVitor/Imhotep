@@ -14,6 +14,8 @@ use imhotep_storage::{
 
 #[derive(Subcommand)]
 pub enum CliAction {
+    /// Exporta contrato React, avatares e amostras de motion do Rust
+    Semantic { file: PathBuf },
     /// Lista projetos no banco SQLite
     Projects,
     /// Cria um novo projeto
@@ -102,6 +104,10 @@ pub enum AvatarAction {
 pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteStore::open(data_dir)?;
     match action {
+        CliAction::Semantic { file } => {
+            let doc = load_imhotep(file)?;
+            println!("{}", imhotep_export::semantic::bundle(&doc)?);
+        }
         CliAction::Projects => {
             println!("{}", serde_json::to_string_pretty(&store.list()?)?);
         }

@@ -15,7 +15,7 @@ const BUILTIN_FONTS: &[&str] = &[
 
 const SEMANTIC_TAGS: &[&str] = &[
     "div", "section", "main", "header", "footer", "article", "button", "p", "h1", "h2", "h3",
-    "span", "nav",
+    "span", "nav", "input", "form", "table", "thead", "tbody", "tr", "th", "td", "label", "dialog", "aside", "a", "select", "option", "textarea", "ul", "li",
 ];
 
 pub fn is_valid_id(id: &str) -> bool {

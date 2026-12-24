@@ -348,7 +348,10 @@ impl StudioApp {
             }
             _ => None,
         });
-        let tick_ms = if self.motion_playing || self.presence.animating() {
+        let agent_motion = !self.document.animations.is_empty()
+            && self.presence.changed.elapsed().as_secs_f64() * 1000.
+                < imhotep_core::semantic::duration(&self.document);
+        let tick_ms = if self.motion_playing || self.presence.animating() || agent_motion {
             16
         } else if self
             .hub
@@ -908,7 +911,7 @@ impl StudioApp {
                 self.hub_tick();
                 self.presence.tick();
                 if self.motion_playing {
-                    self.motion_time_ms = (self.motion_time_ms + 16.) % 2000.;
+                    self.motion_time_ms = (self.motion_time_ms + 16.) % imhotep_core::semantic::duration(&self.document);
                 }
                 if self.hub.poll.elapsed().as_millis() < 350 {
                     return Task::none();
@@ -2093,6 +2096,8 @@ impl StudioApp {
             inline_editing: self.inline_editing.clone(),
             vector_editing: self.vector_editing.clone(),
             animation_time_ms: self.motion_time_ms,
+            agent_state: self.presence.state,
+            agent_elapsed_ms: self.presence.changed.elapsed().as_secs_f64() * 1000.,
             alt_pressed: self.alt_pressed,
         };
 
@@ -2478,7 +2483,7 @@ impl StudioApp {
                             Position::Top
                         ),
                         slider(
-                            0.0..=2000.0,
+                            0.0..=imhotep_core::semantic::duration(&self.document) as f32,
                             self.motion_time_ms as f32,
                             Message::ScrubMotion
                         )

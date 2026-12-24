@@ -258,6 +258,9 @@ fn render_jsx(doc: &Document, node: &Node, tailwind: bool, indent: usize) -> Str
     }
     let style_attr = format!(" style={{{{ {} }}}}", style_entries.join(", "));
 
+    if tag == "input" {
+        return format!(r#"{pad}<input data-node-id="{}"{class_attr}{style_attr} />"#, escape_xml(&node.id));
+    }
     if tag == "img" {
         let src = node.src.as_deref().unwrap_or("");
         return format!(

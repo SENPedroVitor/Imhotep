@@ -33,6 +33,8 @@ pub struct CanvasProps {
     pub inline_editing: Option<String>,
     pub vector_editing: Option<String>,
     pub animation_time_ms: f64,
+    pub agent_state: imhotep_core::avatar::AvatarState,
+    pub agent_elapsed_ms: f64,
     pub alt_pressed: bool,
 }
 

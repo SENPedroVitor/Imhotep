@@ -1,0 +1,1212 @@
+{
+  "format": "imhotep",
+  "version": 1,
+  "document": {
+    "schemaVersion": 1,
+    "name": "Conferência fiscal",
+    "pages": [
+      {
+        "id": "page-1",
+        "name": "Notas"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "fiscal",
+        "name": "fiscal",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "main",
+        "x": 0,
+        "y": 0,
+        "width": 1080,
+        "height": 688,
+        "fill": "#F1F4F0",
+        "layout": "vertical",
+        "gap": 24,
+        "padding": 40,
+        "semantic": {
+          "layout": {
+            "margin": "auto",
+            "mobile": {
+              "padding": "16px",
+              "gap": "16px"
+            }
+          }
+        },
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "nav",
+        "parentId": "fiscal",
+        "name": "nav",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "nav",
+        "x": 0,
+        "y": 0,
+        "width": 1000,
+        "height": 36,
+        "layout": "horizontal",
+        "gap": 24,
+        "padding": 0,
+        "semantic": {
+          "component": "Navigation",
+          "props": {
+            "aria-label": "Principal"
+          },
+          "layout": {
+            "alignItems": "center"
+          }
+        },
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "nav0",
+        "parentId": "nav",
+        "name": "ContSantos",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "span",
+        "x": 0,
+        "y": 0,
+        "width": 144,
+        "height": 28,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "text": "ContSantos",
+        "fontSize": 21,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "nav1",
+        "parentId": "nav",
+        "name": "Notas",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "span",
+        "x": 0,
+        "y": 0,
+        "width": 60,
+        "height": 28,
+        "fill": "#166858",
+        "gap": 0,
+        "padding": 0,
+        "text": "Notas",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "nav2",
+        "parentId": "nav",
+        "name": "Relatórios",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "span",
+        "x": 0,
+        "y": 0,
+        "width": 100,
+        "height": 28,
+        "fill": "#536A64",
+        "gap": 0,
+        "padding": 0,
+        "text": "Relatórios",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "header",
+        "parentId": "fiscal",
+        "name": "header",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "header",
+        "x": 0,
+        "y": 0,
+        "width": 1000,
+        "height": 96,
+        "fill": "#DCEDE4",
+        "layout": "horizontal",
+        "gap": 20,
+        "padding": 12,
+        "semantic": {
+          "layout": {
+            "alignItems": "center"
+          }
+        },
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter",
+        "radius": 20
+      },
+      {
+        "id": "kendrick",
+        "parentId": "header",
+        "name": "kendrick",
+        "type": "avatar",
+        "pageId": "page-1",
+        "semanticTag": "div",
+        "x": 0,
+        "y": 0,
+        "width": 72,
+        "height": 72,
+        "layout": "vertical",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "agent": true,
+          "motion": {
+            "trigger": "tool.started",
+            "delay": 60,
+            "repeat": 2
+          }
+        },
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter",
+        "avatar": {
+          "definitionId": "step-pyramid",
+          "bodyPath": "M 7 83 L 7 67 L 18 67 L 18 51 L 29 51 L 29 35 L 40 35 L 40 18 L 60 18 L 60 35 L 71 35 L 71 51 L 82 51 L 82 67 L 93 67 L 93 83 Z",
+          "eyes": {
+            "x": 50,
+            "y": 60,
+            "spacing": 15,
+            "scale": 1
+          },
+          "color": "#C7604A",
+          "eyeColor": "#221E1B",
+          "depth": 4,
+          "state": "idle",
+          "mood": "neutral"
+        }
+      },
+      {
+        "id": "title",
+        "parentId": "header",
+        "name": "Conferência de notas",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "h1",
+        "x": 0,
+        "y": 0,
+        "width": 860,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "fontSize": "clamp(20px, 4vw, 36px)"
+          }
+        },
+        "text": "Conferência de notas",
+        "fontSize": 36,
+        "fontWeight": 700,
+        "fontFamily": "Newsreader"
+      },
+      {
+        "id": "form",
+        "parentId": "fiscal",
+        "name": "form",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "form",
+        "x": 0,
+        "y": 0,
+        "width": 1000,
+        "height": 52,
+        "layout": "horizontal",
+        "gap": 12,
+        "padding": 0,
+        "semantic": {
+          "events": {
+            "onSubmit": "review"
+          },
+          "layout": {
+            "mobile": {
+              "flexDirection": "column"
+            }
+          }
+        },
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "query",
+        "parentId": "form",
+        "name": "query",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "input",
+        "x": 0,
+        "y": 0,
+        "width": 768,
+        "height": 52,
+        "fill": "#FFFFFF",
+        "layout": "none",
+        "gap": 0,
+        "padding": 14,
+        "semantic": {
+          "props": {
+            "aria-label": "Número da nota",
+            "placeholder": "Número da nota",
+            "name": "numero"
+          },
+          "layout": {
+            "flexGrow": "1",
+            "mobile": {
+              "width": "100%"
+            }
+          }
+        },
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter",
+        "radius": 12
+      },
+      {
+        "id": "query-label",
+        "type": "text",
+        "slotName": "placeholder",
+        "parentId": "query",
+        "name": "Número da nota",
+        "text": "Número da nota",
+        "x": 14,
+        "y": 16,
+        "width": 156,
+        "height": 22,
+        "fontFamily": "Inter",
+        "fontWeight": 400,
+        "fontSize": 15,
+        "fill": "#536A64",
+        "pageId": "page-1"
+      },
+      {
+        "id": "submit",
+        "parentId": "form",
+        "name": "submit",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "button",
+        "x": 0,
+        "y": 0,
+        "width": 220,
+        "height": 52,
+        "fill": "#166858",
+        "layout": "none",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "component": "Button",
+          "props": {
+            "type": "submit",
+            "variant": "primary"
+          },
+          "slots": {
+            "children": "Conferir notas"
+          },
+          "states": {
+            "hover": {
+              "backgroundColor": "#104A40"
+            },
+            "focus": {
+              "outline": "3px solid #C7604A"
+            },
+            "pressed": {
+              "opacity": "0.8"
+            }
+          },
+          "layout": {
+            "color": "#FFFFFF",
+            "alignItems": "center",
+            "justifyContent": "center",
+            "mobile": {
+              "width": "100%"
+            },
+            "display": "flex"
+          }
+        },
+        "fontSize": 15,
+        "fontWeight": 700,
+        "fontFamily": "Inter",
+        "radius": 12,
+        "tokenBindings": {
+          "fill": "brand",
+          "radius": "round"
+        }
+      },
+      {
+        "id": "submit-label",
+        "type": "text",
+        "slotName": "children",
+        "parentId": "submit",
+        "name": "Conferir notas",
+        "text": "Conferir notas",
+        "x": 56,
+        "y": 16,
+        "width": 156,
+        "height": 22,
+        "fontFamily": "Inter",
+        "fontWeight": 700,
+        "fontSize": 15,
+        "fill": "#FFFFFF",
+        "pageId": "page-1"
+      },
+      {
+        "id": "card",
+        "parentId": "fiscal",
+        "name": "card",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "article",
+        "x": 0,
+        "y": 0,
+        "width": 1000,
+        "height": 352,
+        "fill": "#FFFFFF",
+        "layout": "vertical",
+        "gap": 16,
+        "padding": 24,
+        "semantic": {
+          "component": "Card",
+          "layout": {
+            "mobile": {
+              "padding": "12px"
+            }
+          }
+        },
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter",
+        "radius": 20
+      },
+      {
+        "id": "subtitle",
+        "parentId": "card",
+        "name": "Notas recebidas",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "h2",
+        "x": 0,
+        "y": 0,
+        "width": 952,
+        "height": 32,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "text": "Notas recebidas",
+        "fontSize": 21,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "table",
+        "parentId": "card",
+        "name": "table",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "table",
+        "x": 0,
+        "y": 0,
+        "width": 952,
+        "height": 240,
+        "layout": "vertical",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "component": "Table",
+          "props": {
+            "aria-label": "Notas recebidas"
+          },
+          "layout": {
+            "mobile": {
+              "fontSize": "12px"
+            }
+          }
+        },
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "rows",
+        "parentId": "table",
+        "name": "rows",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "tbody",
+        "x": 0,
+        "y": 0,
+        "width": 952,
+        "height": 240,
+        "layout": "vertical",
+        "gap": 0,
+        "padding": 0,
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row0",
+        "parentId": "rows",
+        "name": "row0",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "tr",
+        "x": 0,
+        "y": 0,
+        "width": 952,
+        "height": 48,
+        "fill": "#EEF4F0",
+        "layout": "horizontal",
+        "gap": 0,
+        "padding": 0,
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row0c0",
+        "parentId": "row0",
+        "name": "Nota",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "th",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#536A64",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Nota",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row0c1",
+        "parentId": "row0",
+        "name": "Fornecedor",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "th",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#536A64",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Fornecedor",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row0c2",
+        "parentId": "row0",
+        "name": "Valor",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "th",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#536A64",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Valor",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row0c3",
+        "parentId": "row0",
+        "name": "Situação",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "th",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#536A64",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Situação",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row1",
+        "parentId": "rows",
+        "name": "row1",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "tr",
+        "x": 0,
+        "y": 0,
+        "width": 952,
+        "height": 48,
+        "fill": "#FFFFFF",
+        "layout": "horizontal",
+        "gap": 0,
+        "padding": 0,
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row1c0",
+        "parentId": "row1",
+        "name": "1042",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "1042",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row1c1",
+        "parentId": "row1",
+        "name": "Aurora",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Aurora",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row1c2",
+        "parentId": "row1",
+        "name": "R$ 820,00",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "R$ 820,00",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row1c3",
+        "parentId": "row1",
+        "name": "Conferida",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#166858",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Conferida",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row2",
+        "parentId": "rows",
+        "name": "row2",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "tr",
+        "x": 0,
+        "y": 0,
+        "width": 952,
+        "height": 48,
+        "fill": "#FFFFFF",
+        "layout": "horizontal",
+        "gap": 0,
+        "padding": 0,
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row2c0",
+        "parentId": "row2",
+        "name": "1043",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "1043",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row2c1",
+        "parentId": "row2",
+        "name": "Vértice",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Vértice",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row2c2",
+        "parentId": "row2",
+        "name": "R$ 492,50",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "R$ 492,50",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row2c3",
+        "parentId": "row2",
+        "name": "Pendente",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#94511E",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Pendente",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row3",
+        "parentId": "rows",
+        "name": "row3",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "tr",
+        "x": 0,
+        "y": 0,
+        "width": 952,
+        "height": 48,
+        "fill": "#FFFFFF",
+        "layout": "horizontal",
+        "gap": 0,
+        "padding": 0,
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row3c0",
+        "parentId": "row3",
+        "name": "1044",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "1044",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row3c1",
+        "parentId": "row3",
+        "name": "Cedro",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Cedro",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row3c2",
+        "parentId": "row3",
+        "name": "R$ 735,00",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "R$ 735,00",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row3c3",
+        "parentId": "row3",
+        "name": "Conferida",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#166858",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Conferida",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row4",
+        "parentId": "rows",
+        "name": "row4",
+        "type": "frame",
+        "pageId": "page-1",
+        "semanticTag": "tr",
+        "x": 0,
+        "y": 0,
+        "width": 952,
+        "height": 48,
+        "fill": "#FFFFFF",
+        "layout": "horizontal",
+        "gap": 0,
+        "padding": 0,
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row4c0",
+        "parentId": "row4",
+        "name": "1045",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "1045",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row4c1",
+        "parentId": "row4",
+        "name": "Lumina",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Lumina",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row4c2",
+        "parentId": "row4",
+        "name": "R$ 281,00",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#162D29",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "R$ 281,00",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "fontFamily": "Inter"
+      },
+      {
+        "id": "row4c3",
+        "parentId": "row4",
+        "name": "Pendente",
+        "type": "text",
+        "pageId": "page-1",
+        "semanticTag": "td",
+        "x": 0,
+        "y": 0,
+        "width": 238,
+        "height": 48,
+        "fill": "#94511E",
+        "gap": 0,
+        "padding": 0,
+        "semantic": {
+          "layout": {
+            "textAlign": "left",
+            "height": "48px",
+            "padding": "8px",
+            "mobile": {
+              "fontSize": "12px",
+              "padding": "2px",
+              "overflowWrap": "anywhere"
+            }
+          }
+        },
+        "text": "Pendente",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "fontFamily": "Inter"
+      }
+    ],
+    "tokens": [
+      {
+        "id": "brand",
+        "name": "Primária",
+        "type": "color",
+        "value": "#166858"
+      },
+      {
+        "id": "round",
+        "name": "Raio",
+        "type": "number",
+        "value": 12
+      }
+    ],
+    "animations": [
+      {
+        "id": "jump",
+        "nodeId": "kendrick",
+        "name": "Pulso",
+        "duration": 480,
+        "easing": "ease-in-out",
+        "keyframes": [
+          {
+            "at": 0,
+            "y": 0
+          },
+          {
+            "at": 0.5,
+            "y": -9
+          },
+          {
+            "at": 1,
+            "y": 0
+          }
+        ]
+      }
+    ]
+  }
+}

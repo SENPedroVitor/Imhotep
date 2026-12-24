@@ -15,9 +15,9 @@ struct Job {
 
 pub(super) struct Presence {
     jobs: HashMap<String, Job>,
-    state: AvatarState,
+    pub(super) state: AvatarState,
     previous: AvatarState,
-    changed: Instant,
+    pub(super) changed: Instant,
     label: String,
     pictures: Vec<(AvatarState, svg::Handle)>,
     links: HashMap<i64, Vec<String>>,
@@ -116,10 +116,22 @@ impl Presence {
                 let (doing, done) = action(&j.name);
                 let elapsed = j.began.elapsed().as_secs_f32();
                 match j.finished {
-                    Some(false) => (Blocked, "Falha na ação MCP"),
-                    Some(true) if elapsed > 0.85 => (Done, done),
-                    _ if elapsed < 0.32 => (Thinking, doing),
-                    _ => (Working, doing),
+                    Some(false) => (
+                        imhotep_core::semantic::transition(self.state, "task.failed"),
+                        "Falha na ação MCP",
+                    ),
+                    Some(true) if elapsed > 0.85 => (
+                        imhotep_core::semantic::transition(self.state, "task.completed"),
+                        done,
+                    ),
+                    _ if elapsed < 0.32 => (
+                        imhotep_core::semantic::transition(self.state, "task.started"),
+                        doing,
+                    ),
+                    _ => (
+                        imhotep_core::semantic::transition(self.state, "tool.started"),
+                        doing,
+                    ),
                 }
             }
         };

@@ -1,6 +1,6 @@
 # Plano de melhoria — Design-to-Code semântico e Motion Engine
 
-> Proposta técnica em aberto. Este documento descreve funcionalidades a implementar; não declara que elas já estão disponíveis.
+> Plano original. A [implementação atual](SEMANTIC.md) cobre a prova de conceito e documenta os limites de cada adaptador.
 
 ## Problema
 
@@ -134,4 +134,4 @@ A prova passa quando a tela compila, responde em mais de um tamanho e reproduz a
 - Compatibilidade com todos os frameworks e todos os efeitos de animação em uma única etapa.
 - Treinamento de novos modelos de IA.
 
-**Status:** proposta para discussão e priorização.
+**Status:** primeira implementação executável em [Design-to-Code e motion](SEMANTIC.md). Consulte os limites e as etapas de validação antes de integrar.

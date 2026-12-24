@@ -317,6 +317,7 @@ impl Document {
             loop_anim: false,
             keyframes: vec![
                 Keyframe {
+                    scale: None,
                     at: 0.0,
                     x: None,
                     y: Some(-12.0),
@@ -328,6 +329,7 @@ impl Document {
                     stroke: None,
                 },
                 Keyframe {
+                    scale: None,
                     at: 1.0,
                     x: None,
                     y: Some(0.0),
@@ -692,6 +694,8 @@ pub struct Node {
     pub clip: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<crate::semantic::Semantic>,
 
     // Figma-grade extensions (skipped when default/empty for backwards compatibility)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -768,6 +772,7 @@ impl Node {
             wrap: None,
             clip: None,
             semantic_tag: None,
+            semantic: None,
             fills: Vec::new(),
             strokes: Vec::new(),
             effects: Vec::new(),
@@ -1057,6 +1062,8 @@ impl Default for Easing {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Keyframe {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
     pub at: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<f64>,
