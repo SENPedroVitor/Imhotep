@@ -252,6 +252,7 @@ pub fn run_studio(data_dir: PathBuf) -> iced::Result {
 impl StudioApp {
     fn new(data_dir: PathBuf) -> (Self, Task<Message>) {
         let store = SqliteStore::open(&data_dir).expect("Falha ao abrir SQLite do Imhotep");
+        let first_visit = store.list().map(|projects| projects.is_empty()).unwrap_or(false);
         let rec = store
             .ensure_default_project()
             .expect("Falha ao inicializar projeto padrão");
@@ -275,7 +276,7 @@ impl StudioApp {
         }
 
         let mut app = Self {
-            hub: hub::Hub::new(&data_dir),
+            hub: hub::Hub::new(&data_dir, first_visit),
             presence: presence::Presence::new(),
             data_dir,
             projects,
@@ -1015,6 +1016,7 @@ impl StudioApp {
                 if let Ok(store) = SqliteStore::open(&self.data_dir) {
                     if let Ok(rec) = store.get(&pid) {
                         self.hub.screen = 0;
+                        self.hub.welcome = false;
                         self.agent_drawer_open = false;
                         self.presence.clear();
                         self.hub.cursors.clear();
@@ -1052,6 +1054,7 @@ impl StudioApp {
                     if let Ok(rec) = store.create(&name, None) {
                         self.projects = store.list().unwrap_or_default();
                         self.hub.screen = 0;
+                        self.hub.welcome = false;
                         self.agent_drawer_open = false;
                         self.presence.clear();
                         self.hub.cursors.clear();

@@ -24,10 +24,20 @@ pub(super) enum HubMsg {
     Copy(String),
     Skill(usize),
     Ready(String),
+    Search(String),
+    ToggleImport,
+    ImportPath(String),
+    ImportCanvas,
 }
 use HubMsg::*;
 pub(super) struct Hub {
     pub screen: u8,
+    pub welcome: bool,
+    search: String,
+    import_open: bool,
+    import_path: String,
+    import_note: String,
+    pyramid: iced::widget::svg::Handle,
     previews: HashMap<String, (i64, iced::widget::svg::Handle)>,
     pub cursors: HashMap<String, (f64, f64, f64, f64, Instant)>,
     address: String,
@@ -157,7 +167,7 @@ fn configure(which: String, data: PathBuf) -> String {
     }
 }
 impl Hub {
-    pub fn new(data: &Path) -> Self {
+    pub fn new(data: &Path, welcome: bool) -> Self {
         let (send, rx) = mpsc::sync_channel(4);
         let (tx, recv) = mpsc::channel();
         std::thread::spawn(move || browser_loop(rx, tx));
@@ -166,6 +176,12 @@ impl Hub {
             json!({"mcpServers":{"imhotep":{"command":args[0],"args":&args[1..]}}}).to_string();
         Self {
             screen: 1,
+            welcome,
+            search: String::new(),
+            import_open: false,
+            import_path: String::new(),
+            import_note: String::new(),
+            pyramid: iced::widget::svg::Handle::from_memory(pyramid_svg().into_bytes()),
             previews: HashMap::new(),
             address: String::new(),
             input: String::new(),
@@ -346,9 +362,38 @@ impl StudioApp {
         match msg {
             Go(i) => {
                 h.screen = i;
+                if i == 1 {
+                    h.welcome = false;
+                }
                 if i == 3 {
                     h.agents = clients();
                     h.note.clear();
+                }
+            }
+            Search(s) => h.search = s,
+            ToggleImport => {
+                h.import_open = !h.import_open;
+                h.import_note.clear();
+            }
+            ImportPath(s) => {
+                h.import_path = s;
+                h.import_note.clear();
+            }
+            ImportCanvas => {
+                let path = PathBuf::from(h.import_path.trim());
+                let result = import_canvas(&self.data_dir, &path);
+                match result {
+                    Ok(rec) => {
+                        h.import_open = false;
+                        h.import_path.clear();
+                        h.import_note.clear();
+                        h.welcome = false;
+                        if let Ok(store) = SqliteStore::open(&self.data_dir) {
+                            self.projects = store.list().unwrap_or_default();
+                        }
+                        return Task::done(Message::SwitchProject(rec.id));
+                    }
+                    Err(e) => h.import_note = format!("Não foi possível abrir o arquivo: {e}"),
                 }
             }
             Address(s) => h.address = s,
@@ -411,7 +456,10 @@ impl StudioApp {
         let h = &self.hub;
         let nav = row![
             text("●").size(12).color(crate::theme::BRAND),
-            text("Imhotep").size(23).color(p.text_primary),
+            text("Imhotep")
+                .font(crate::theme::EDITORIAL)
+                .size(28)
+                .color(p.text_primary),
             space::horizontal(),
             pill("Canvases", Go(1), p, h.screen == 1),
             pill("Navegador", Go(2), p, h.screen == 2),
@@ -547,97 +595,7 @@ impl StudioApp {
                 );
                 scrollable(items.padding(16)).into()
             }
-            _ => {
-                let mut items = column![
-                    row![
-                        text("Meus canvases").font(crate::theme::EDITORIAL).size(38),
-                        space::horizontal(),
-                        button(text("+  Novo canvas").size(14))
-                            .style(pill_button_style(p, true))
-                            .padding([11, 18])
-                            .on_press(Message::NewProject)
-                    ]
-                    .align_y(Alignment::Center),
-                    text(format!(
-                        "{} projetos locais    /    {}",
-                        self.projects.len(),
-                        h.client
-                    ))
-                    .color(p.text_muted)
-                    .size(13),
-                    rule::horizontal(1)
-                ]
-                .spacing(16);
-                for chunk in self.projects.chunks(3) {
-                    let mut cards = Row::new().spacing(14);
-                    for proj in chunk {
-                        let selected = proj.id == self.project_id;
-                        let title = proj.name.chars().take(42).collect::<String>();
-                        let preview: Element<Message> = match h.previews.get(&proj.id) {
-                            Some((_, handle)) => iced::widget::svg(handle.clone())
-                                .width(Length::Fill)
-                                .height(128)
-                                .into(),
-                            None => space::vertical().height(128).into(),
-                        };
-                        let card = column![
-                            row![
-                                icons::page(24., crate::theme::BRAND),
-                                space::horizontal(),
-                                text(format!("Rev. {}", proj.revision))
-                                    .size(12)
-                                    .color(p.text_muted)
-                            ],
-                            preview,
-                            text(title)
-                                .font(crate::theme::EDITORIAL)
-                                .size(24)
-                                .color(p.text_primary),
-                            text(
-                                proj.updated_at
-                                    .chars()
-                                    .take(16)
-                                    .collect::<String>()
-                                    .replace('T', " ")
-                            )
-                            .size(12)
-                            .color(p.text_secondary)
-                        ]
-                        .spacing(8);
-                        cards = cards.push(
-                            button(card)
-                                .width(Length::FillPortion(1))
-                                .padding(22)
-                                .style(move |_, status| button::Style {
-                                    background: Some(
-                                        if status == button::Status::Hovered {
-                                            p.bg_hover
-                                        } else {
-                                            p.bg_panel
-                                        }
-                                        .into(),
-                                    ),
-                                    border: iced::Border {
-                                        color: if selected {
-                                            crate::theme::BRAND
-                                        } else {
-                                            p.border
-                                        },
-                                        width: 1.,
-                                        radius: 15.into(),
-                                    },
-                                    ..Default::default()
-                                })
-                                .on_press(Message::SwitchProject(proj.id.clone())),
-                        );
-                    }
-                    for _ in chunk.len()..3 {
-                        cards = cards.push(space::horizontal().width(Length::FillPortion(1)))
-                    }
-                    items = items.push(cards);
-                }
-                scrollable(items.padding(18)).into()
-            }
+            _ => self.canvases_view(p),
         };
         container(column![nav, rule::horizontal(1).style(hairline_rule_style(p)), body].spacing(17))
             .style(header_style(p))
@@ -645,5 +603,369 @@ impl StudioApp {
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
+    }
+}
+
+// The exact five-level geometry Pedro approved in the open-bot-avatar editor.
+const PYRAMID_DEFINITION: &str = include_str!("../assets/step-pyramid.json");
+fn pyramid_svg() -> String {
+    use imhotep_core::avatar::{render_avatar_svg, validate_avatar_json, AvatarProps};
+    let def = validate_avatar_json(PYRAMID_DEFINITION).expect("embedded pyramid definition");
+    let mut props = AvatarProps::from_definition(&def);
+    // The native renderer supports volumetric shading, not the web editor's glass material.
+    props.color = "#E6A23C".into();
+    props.eye_color = "#342615".into();
+    props.depth = 8.0;
+    render_avatar_svg(&def.name, &props, Some(96.0)).expect("embedded pyramid render")
+}
+
+fn hub_action<'a>(
+    label: &'a str,
+    message: Message,
+    p: Palette,
+    primary: bool,
+) -> Element<'a, Message> {
+    let (bg, fg) = if primary {
+        (p.text_primary, p.bg_header)
+    } else {
+        (p.bg_header, p.text_primary)
+    };
+    button(text(label).size(14).color(fg))
+        .padding([13, 20])
+        .style(move |_, status| button::Style {
+            background: Some(
+                (if matches!(status, button::Status::Hovered | button::Status::Pressed) && !primary
+                {
+                    p.bg_hover
+                } else {
+                    bg
+                })
+                .into(),
+            ),
+            text_color: fg,
+            border: iced::Border {
+                color: if primary { bg } else { p.border },
+                width: 1.0,
+                radius: 9.0.into(),
+            },
+            ..Default::default()
+        })
+        .on_press(message)
+        .into()
+}
+fn hub_panel(p: Palette) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(p.bg_floating.into()),
+        border: iced::Border {
+            color: p.border,
+            width: 1.0,
+            radius: 12.0.into(),
+        },
+        ..Default::default()
+    }
+}
+fn import_canvas(data: &Path, path: &Path) -> Result<imhotep_storage::ProjectRecord, String> {
+    if path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.eq_ignore_ascii_case("imhotep"))
+        != Some(true)
+    {
+        return Err("Escolha um arquivo .imhotep.".into());
+    }
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > 50 * 1024 * 1024 {
+        return Err("O arquivo deve ser um documento .imhotep de até 50 MB.".into());
+    }
+    let doc = imhotep_storage::load_imhotep(path).map_err(|e| e.to_string())?;
+    let name = doc.name.clone();
+    let store = SqliteStore::open(data).map_err(|e| e.to_string())?;
+    store.create(&name, Some(doc)).map_err(|e| e.to_string())
+}
+fn canvas_matches(name: &str, query: &str) -> bool {
+    name.to_lowercase().contains(&query.trim().to_lowercase())
+}
+
+impl StudioApp {
+    fn hub_import_view(&self, p: Palette) -> Element<'_, Message> {
+        let h = &self.hub;
+        let mut content = column![
+            text("Abrir arquivo do Imhotep").font(crate::theme::EDITORIAL).size(23).color(p.text_primary),
+            text("Informe o caminho para um arquivo .imhotep. Uma cópia será criada neste workspace e o original será preservado.").size(13).color(p.text_secondary),
+            row![
+                text_input("Caminho do arquivo .imhotep", &h.import_path)
+                    .on_input(|value| Message::Hub(ImportPath(value)))
+                    .on_submit(Message::Hub(ImportCanvas))
+                    .style(flat_input_style(p)).padding(12).width(Length::Fill),
+                hub_action("Abrir cópia", Message::Hub(ImportCanvas), p, true),
+                hub_action("Cancelar", Message::Hub(ToggleImport), p, false),
+            ].align_y(Alignment::Center).spacing(10),
+        ].spacing(10);
+        if !h.import_note.is_empty() {
+            content = content.push(text(&h.import_note).size(13).color(p.danger));
+        }
+        container(content)
+            .style(hub_panel(p))
+            .padding(20)
+            .width(Length::Fill)
+            .into()
+    }
+
+    fn agent_entry_card(&self, p: Palette) -> Element<'_, Message> {
+        let h = &self.hub;
+        let status = if h.agents.is_empty() {
+            "Nenhuma CLI detectada. Você pode desenhar normalmente e configurar um agente depois."
+        } else {
+            "Clientes MCP disponíveis para configuração. A conexão não é necessária para editar."
+        };
+        container(
+            row![
+                iced::widget::svg(h.pyramid.clone())
+                    .width(Length::Fixed(60.0))
+                    .height(Length::Fixed(60.0)),
+                column![
+                    text(if h.welcome {
+                        "Quer desenhar com um agente?"
+                    } else {
+                        "Agentes e skills"
+                    })
+                    .font(crate::theme::EDITORIAL)
+                    .size(24)
+                    .color(p.text_primary),
+                    text(status).size(13).color(p.text_secondary),
+                    text(&h.client).size(11).color(p.text_muted),
+                ]
+                .spacing(5)
+                .width(Length::Fill),
+                hub_action("Configurar agentes", Message::Hub(Go(3)), p, false),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(18),
+        )
+        .style(hub_panel(p))
+        .padding(20)
+        .width(Length::Fill)
+        .into()
+    }
+
+    fn canvases_view(&self, p: Palette) -> Element<'_, Message> {
+        let h = &self.hub;
+        let mut items = Column::new().spacing(24);
+        if h.welcome {
+            let left = column![
+                text("DESIGN STUDIO LOCAL").font(crate::theme::MONO).size(12).color(p.text_muted),
+                space::vertical().height(14),
+                text("Ideias merecem\num lugar.").font(crate::theme::EDITORIAL).size(59).color(p.text_primary),
+                container(space::horizontal().width(Length::Fixed(76.0))).height(3)
+                    .style(|_| container::Style { background: Some(crate::theme::BRAND.into()), ..Default::default() }),
+                text("Crie interfaces, organize seus canvases e desenhe ao lado dos seus agentes de IA, no seu computador.")
+                    .size(17).color(p.text_secondary).width(Length::Fill),
+                row![hub_action("+  Novo canvas", Message::NewProject, p, true), hub_action("Abrir arquivo", Message::Hub(ToggleImport), p, false)].spacing(12),
+                text("Sem conta externa. Comece mesmo offline.").size(13).color(p.text_muted),
+                hub_action("Ver meus canvases", Message::Hub(Go(1)), p, false),
+            ].spacing(16).width(Length::FillPortion(1));
+            let preview = iced::widget::svg(iced::widget::svg::Handle::from_memory(
+                include_bytes!("../assets/welcome-preview.svg").to_vec(),
+            ))
+            .width(Length::Fill)
+            .height(Length::Fixed(440.0));
+            items = items.push(
+                row![left, container(preview).width(Length::FillPortion(1))]
+                    .align_y(Alignment::Center)
+                    .spacing(42),
+            );
+        } else {
+            let search = h.search.trim();
+            let visible: Vec<_> = self
+                .projects
+                .iter()
+                .filter(|p| canvas_matches(&p.name, search))
+                .collect();
+            items = items.push(
+                row![
+                    column![
+                        text("STUDIO LOCAL")
+                            .font(crate::theme::MONO)
+                            .size(12)
+                            .color(p.text_muted),
+                        text("Meus canvases")
+                            .font(crate::theme::EDITORIAL)
+                            .size(52)
+                            .color(p.text_primary),
+                        text("Volte de onde parou ou comece algo novo.")
+                            .size(15)
+                            .color(p.text_secondary),
+                    ]
+                    .spacing(9)
+                    .width(Length::Fill),
+                    hub_action("Abrir arquivo", Message::Hub(ToggleImport), p, false),
+                    hub_action("+  Novo canvas", Message::NewProject, p, true),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(12),
+            );
+            items = items.push(rule::horizontal(1).style(hairline_rule_style(p)));
+            items = items.push(
+                row![
+                    text("Recentes").size(22).color(p.text_primary),
+                    text(format!("{} projetos", visible.len()))
+                        .size(13)
+                        .color(p.text_muted),
+                    space::horizontal(),
+                    text_input("Buscar canvas…", &h.search)
+                        .on_input(|s| Message::Hub(Search(s)))
+                        .style(flat_input_style(p))
+                        .padding(12)
+                        .width(Length::Fixed(300.0)),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            );
+            if visible.is_empty() {
+                items = items.push(
+                    text(if search.is_empty() {
+                        "Ainda não há projetos. Crie um canvas para começar."
+                    } else {
+                        "Nenhum canvas encontrado."
+                    })
+                    .size(15)
+                    .color(p.text_muted),
+                );
+            }
+            for chunk in visible.chunks(3) {
+                let mut cards = Row::new().spacing(16);
+                for proj in chunk {
+                    let selected = proj.id == self.project_id;
+                    let title = proj.name.chars().take(42).collect::<String>();
+                    let preview: Element<Message> = match h.previews.get(&proj.id) {
+                        Some((_, handle)) => iced::widget::svg(handle.clone())
+                            .width(Length::Fill)
+                            .height(Length::Fixed(168.0))
+                            .into(),
+                        None => container(text("Preparando prévia…").size(12).color(p.text_muted))
+                            .center(Length::Fill)
+                            .height(Length::Fixed(168.0))
+                            .into(),
+                    };
+                    let card = column![
+                        container(preview)
+                            .width(Length::Fill)
+                            .height(Length::Fixed(176.0))
+                            .style(move |_| container::Style {
+                                background: Some(p.bg_subtle.into()),
+                                border: iced::Border {
+                                    radius: 7.0.into(),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            }),
+                        row![
+                            text(title)
+                                .font(crate::theme::EDITORIAL)
+                                .size(24)
+                                .color(p.text_primary)
+                                .width(Length::Fill),
+                            text(format!("Rev. {}", proj.revision))
+                                .size(12)
+                                .color(p.text_muted)
+                        ]
+                        .align_y(Alignment::Center),
+                        text(
+                            proj.updated_at
+                                .chars()
+                                .take(16)
+                                .collect::<String>()
+                                .replace('T', " ")
+                        )
+                        .size(12)
+                        .color(p.text_secondary),
+                    ]
+                    .spacing(12);
+                    cards = cards.push(
+                        button(card)
+                            .width(Length::FillPortion(1))
+                            .padding(10)
+                            .style(move |_, status| button::Style {
+                                background: Some(
+                                    if status == button::Status::Hovered {
+                                        p.bg_hover
+                                    } else {
+                                        p.bg_floating
+                                    }
+                                    .into(),
+                                ),
+                                border: iced::Border {
+                                    color: if selected {
+                                        crate::theme::BRAND
+                                    } else {
+                                        p.border
+                                    },
+                                    width: 1.0,
+                                    radius: 12.0.into(),
+                                },
+                                ..Default::default()
+                            })
+                            .on_press(Message::SwitchProject(proj.id.clone())),
+                    );
+                }
+                for _ in chunk.len()..3 {
+                    cards = cards.push(space::horizontal().width(Length::FillPortion(1)));
+                }
+                items = items.push(cards);
+            }
+        }
+        if h.import_open {
+            items = items.push(self.hub_import_view(p));
+        }
+        items = items.push(self.agent_entry_card(p));
+        items = items.push(rule::horizontal(1).style(hairline_rule_style(p)));
+        items = items.push(row![
+            text("Seus arquivos permanecem neste computador.")
+                .size(12)
+                .color(p.text_muted),
+            space::horizontal(),
+            text(concat!("Imhotep Studio · ", env!("CARGO_PKG_VERSION")))
+                .size(12)
+                .color(p.text_muted)
+        ]);
+        scrollable(items.padding(Padding::new(46.0).left(36.0).right(36.0))).into()
+    }
+}
+
+#[cfg(test)]
+mod hub_tests {
+    use super::*;
+    #[test]
+    fn approved_pyramid_is_valid_and_renderable() {
+        let definition = imhotep_core::avatar::validate_avatar_json(PYRAMID_DEFINITION).unwrap();
+        assert_eq!(definition.id, "step-pyramid");
+        assert_eq!(definition.eyes.y, 61.0);
+        assert_eq!(definition.eyes.spacing, 17.0);
+        let svg = pyramid_svg();
+        assert!(svg.contains("<svg"));
+        assert!(svg.contains("#E6A23C") || svg.contains("#e6a23c"));
+    }
+    #[test]
+    fn import_creates_a_valid_copy_without_modifying_the_source() {
+        let dir = env::temp_dir().join(format!("imhotep-hub-test-{}", new_id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("example.imhotep");
+        let data = dir.join("workspace");
+        let doc = Document::blank("Example canvas");
+        imhotep_storage::save_imhotep(&doc, &file).unwrap();
+        let original = fs::read(&file).unwrap();
+        let created = import_canvas(&data, &file).unwrap();
+        assert_eq!(created.name, "Example canvas");
+        assert_eq!(created.revision, 0);
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert_eq!(SqliteStore::open(&data).unwrap().list().unwrap().len(), 1);
+        assert!(import_canvas(&data, &dir.join("not-a-canvas.txt")).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn canvas_search_is_case_insensitive_and_trimmed() {
+        assert!(canvas_matches("Vinyl Sundays", "  VINYL "));
+        assert!(canvas_matches("Painel Nino", ""));
+        assert!(!canvas_matches("Chat mobile", "Nino"));
     }
 }

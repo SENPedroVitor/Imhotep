@@ -2,7 +2,7 @@
 
 Extraia a pasta inteira para um local gravável. Abra Imhotep.exe no Windows ou execute ./imhotep no Linux x64. Mantenha engine ao lado do executável. Não precisa instalar Visual Studio, Bun ou Rust. No Linux, use uma sessão gráfica com drivers compatíveis com wgpu. O pacote portátil usa data ao lado do executável. Para manter seu banco antigo, aponte IMHOTEP_DATA_DIR para a pasta de dados antes de iniciar e antes de registrar a conexão. Faça backup primeiro.
 
-Em **Meus canvases**, crie um projeto ou clique na prévia para continuar. Para carregar o exemplo uma única vez, abra o terminal na pasta extraída.
+Na primeira abertura, o Imhotep apresenta as boas-vindas; nas próximas, abre **Meus canvases**. Crie um canvas, filtre os projetos existentes pela busca ou clique na prévia para continuar. Em **Abrir arquivo**, informe o caminho de um `.imhotep` para importar uma cópia validada para o workspace, sem modificar o arquivo original. Não é obrigatório criar conta nem conectar um agente para desenhar. Para carregar o exemplo uma única vez, abra o terminal na pasta extraída.
 
 Windows PowerShell
 
