@@ -15,7 +15,11 @@ use imhotep_storage::{
 #[derive(Subcommand)]
 pub enum CliAction {
     /// Exporta contrato React, avatares e amostras de motion do Rust
-    Semantic { file: PathBuf },
+    Semantic {
+        file: PathBuf,
+        #[arg(long)]
+        width: Option<u32>,
+    },
     /// Lista projetos no banco SQLite
     Projects,
     /// Cria um novo projeto
@@ -104,8 +108,13 @@ pub enum AvatarAction {
 pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteStore::open(data_dir)?;
     match action {
-        CliAction::Semantic { file } => {
+        CliAction::Semantic { file, width } => {
             let doc = load_imhotep(file)?;
+            let doc = match width {
+                Some(0) => return Err("Largura inválida".into()),
+                Some(w) => imhotep_layout::responsive::viewport(&doc, w as f64),
+                None => doc,
+            };
             println!("{}", imhotep_export::semantic::bundle(&doc)?);
         }
         CliAction::Projects => {

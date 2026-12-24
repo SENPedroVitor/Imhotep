@@ -1,3 +1,4 @@
+pub mod responsive;
 use std::collections::HashMap;
 
 use imhotep_core::{Document, LayoutMode, Node, NodeType};
@@ -36,7 +37,15 @@ pub fn compute_layout(doc: &Document) -> HashMap<String, ComputedRect> {
     let roots: Vec<&Node> = doc.nodes.iter().filter(|n| n.parent_id.is_none()).collect();
 
     for root in roots {
-        layout_subtree(doc, root, root.x, root.y, root.width, root.height, &mut world);
+        layout_subtree(
+            doc,
+            root,
+            root.x,
+            root.y,
+            root.width,
+            root.height,
+            &mut world,
+        );
     }
 
     world
@@ -88,6 +97,9 @@ fn layout_subtree(
 
     // Use Taffy for Auto Layout (Horizontal, Vertical, Grid)
     let mut tree: TaffyTree<()> = TaffyTree::new();
+    if node.semantic_tag.as_deref() == Some("tr") {
+        tree.disable_rounding();
+    }
     let pad = doc.resolve_number(node, "padding").unwrap_or(0.0) as f32;
     let gap = doc.resolve_number(node, "gap").unwrap_or(0.0) as f32;
 
@@ -107,6 +119,12 @@ fn layout_subtree(
     }
 
     let mut parent_style = Style {
+        align_items: node
+            .semantic
+            .as_ref()
+            .and_then(|s| s.layout.get("alignItems")?.as_str())
+            .filter(|v| *v == "center")
+            .map(|_| AlignItems::Center),
         size: Size {
             width: Dimension::Length(w as f32),
             height: Dimension::Length(h as f32),
@@ -141,10 +159,8 @@ fn layout_subtree(
         LayoutMode::Grid => {
             let cols = node.columns.unwrap_or(2).clamp(1, 24) as u16;
             parent_style.display = Display::Grid;
-            parent_style.grid_template_columns = vec![repeat(
-                GridTrackRepetition::Count(cols),
-                vec![fr(1.0_f32)],
-            )];
+            parent_style.grid_template_columns =
+                vec![repeat(GridTrackRepetition::Count(cols), vec![fr(1.0_f32)])];
         }
         LayoutMode::None => {}
     }

@@ -228,11 +228,12 @@ fn render_node_svg(
             };
             let content = node.text.as_deref().unwrap_or("");
             let line_h = fs * 1.35;
+            let (tx, ty) = imhotep_layout::responsive::cell_origin(node, r.height, fs);
             for (li, line) in content.lines().enumerate() {
-                let ly = fs + (li as f64) * line_h;
+                let ly = ty + fs + (li as f64) * line_h;
                 let _ = write!(
                     body,
-                    r#"<text x="0" y="{ly:.2}" font-family="{}" font-size="{fs:.2}" font-weight="{fw}" fill="{text_fill}">{}</text>"#,
+                    r#"<text x="{tx}" y="{ly:.2}" font-family="{}" font-size="{fs:.2}" font-weight="{fw}" fill="{text_fill}">{}</text>"#,
                     escape_xml(fam),
                     escape_xml(line)
                 );

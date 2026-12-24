@@ -77,7 +77,7 @@ try {
     handlers = new Set(),
     fallback = new Map();
   const css = [
-    ".ih-root,.ih-root *{box-sizing:border-box}.ih-root{font-family:Inter,system-ui,sans-serif;color:#202320}.ih-root :where(h1,h2,h3,p){margin:0}.ih-root table{border-collapse:collapse;table-layout:fixed}.ih-root button{cursor:pointer}.ih-root button:disabled{cursor:default}",
+    ".ih-root,.ih-root *{box-sizing:border-box;text-rendering:geometricPrecision;font-optical-sizing:none}.ih-root{font-family:Inter,system-ui,sans-serif;color:#202320}.ih-root :where(h1,h2,h3,p){margin:0}.ih-root table{border-collapse:collapse;table-layout:fixed}.ih-root button{cursor:pointer}.ih-root button:disabled{cursor:default}",
   ];
   const safe = (v) => {
     check(
@@ -241,6 +241,26 @@ try {
     if (n.stroke) style.border = (n.strokeWidth || 1) + "px solid " + n.stroke;
     else if (["button", "input"].includes(base)) style.border = "0";
     if (n.fontSize) style.fontSize = px("fontSize");
+    if (n.type === "text" && !nativeTable) {
+      style.lineHeight = n.fontFamily === "Newsreader" ? "1.61" : "1.4";
+      if (
+        n.text &&
+        !n.text.includes("\n") &&
+        n.height < n.fontSize * Number(style.lineHeight)
+      )
+        style.height = n.height + "px";
+    }
+    if (base === "button" && parent?.layout === "horizontal")
+      style.flexShrink = "0";
+    if (base === "input") {
+      const hint = nodes.find(
+        (c) => c.parentId === n.id && c.slotName === "placeholder",
+      );
+      if (hint?.fill)
+        css.push(
+          sel + "::placeholder{opacity:1;color:" + safe(hint.fill) + "}",
+        );
+    }
     if (n.fontWeight) style.fontWeight = n.fontWeight;
     if (n.fontFamily) style.fontFamily = n.fontFamily;
     if (n.padding != null) style.padding = px("padding");

@@ -450,6 +450,7 @@ fn draw_node_recursive(
             let fs = doc.resolve_number(node, "fontSize").unwrap_or(16.0);
             let fw = node.font_weight.unwrap_or(400);
             let fam = node.font_family.as_deref().unwrap_or("Inter");
+            let origin = imhotep_layout::responsive::cell_origin(node, rh, fs);
             draw_simple_text(
                 scene,
                 node.text.as_deref().unwrap_or(""),
@@ -457,7 +458,7 @@ fn draw_node_recursive(
                 fw,
                 fam,
                 col,
-                local_tf,
+                local_tf * Affine::translate(origin),
                 rw,
             );
         }

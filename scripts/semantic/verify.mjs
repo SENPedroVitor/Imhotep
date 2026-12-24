@@ -1,3 +1,4 @@
+import { comparison } from "./report.mjs";
 import { chromium } from "playwright-core";
 import {
   readFileSync as read,
@@ -62,6 +63,9 @@ try {
   const state = async (value) =>
     page.locator('img[data-state="' + value + '"]').waitFor();
   for (const width of [1080, 768, 390]) {
+    const { document: viewport, bounds } = JSON.parse(
+      cli("semantic", file, "--width", String(width)),
+    );
     await page.setViewportSize({ width, height: 740 });
     await page.goto("http://localhost/index.html");
     await state("idle");
@@ -95,47 +99,39 @@ try {
               parseFloat(getComputedStyle(el).translate.split(" ")[1] || "0"),
             )
         : 0;
-      assert(Math.abs(offset - (dy ?? -9)) < 1);
+      assert(Number.isFinite(dy));
+      assert(Math.abs(offset - dy) < 1e-6);
       const key = width + "-" + ms;
+      const boxes = await page.locator("[data-layer]").evaluateAll((els) =>
+        els.map((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return [el.dataset.layer, [x, y, width, height]];
+        }),
+      );
+      const deltas = boxes.flatMap(([id, rect]) => {
+        const expected = [...bounds[id]];
+        if (id === "kendrick") expected[1] += dy;
+        if (rect.some((v, i) => Math.abs(v - expected[i]) > 1e-6))
+          return [{ id, rect, expected }];
+        return [];
+      });
+      assert.deepEqual(
+        deltas,
+        [],
+        "Geometria divergente em " + key + ": " + JSON.stringify(deltas),
+      );
       const png = await page
         .locator("main")
         .screenshot({ path: out + "/" + key + ".png" });
       const { height } = await sharp(png).metadata();
-      // Independent viewport fixture for the native renderer (no browser geometry as input).
-      const env = JSON.parse(read(file, "utf8")),
-        nodes = env.document.nodes;
+      // Resolve native dimensions from the design alone, independently of Chromium.
+      const env = {
+        format: "imhotep",
+        version: 1,
+        document: structuredClone(viewport),
+      };
+      const nodes = env.document.nodes;
       const lookup = (id) => nodes.find((n) => n.id === id);
-      const mobile = width <= 600,
-        inside = width - (mobile ? 32 : 80),
-        cell = (inside - (mobile ? 24 : 48)) / 4;
-      Object.assign(lookup("fiscal"), {
-        width,
-        height: 688,
-        padding: mobile ? 16 : 40,
-        gap: mobile ? 16 : 24,
-      });
-      for (const n of nodes) {
-        if (n.parentId === "fiscal") n.width = inside;
-        if (
-          n.id === "table" ||
-          n.id === "rows" ||
-          n.semanticTag === "tr" ||
-          n.id === "subtitle"
-        )
-          n.width = cell * 4;
-        if (["td", "th"].includes(n.semanticTag)) {
-          n.width = cell;
-          if (mobile) n.fontSize = 12;
-        }
-      }
-      lookup("card").padding = mobile ? 12 : 24;
-      lookup("title").width = inside - 116;
-      lookup("title").fontSize = Math.min(36, Math.max(20, width * 0.04));
-      lookup("query").width = mobile ? inside : inside - 232;
-      if (mobile) {
-        Object.assign(lookup("form"), { layout: "vertical", height: 116 });
-        lookup("submit").width = inside;
-      }
       if (ms) lookup("kendrick").avatar.state = "working";
       // Use a free layer for the animated offset inside its fixed layout cell.
       const bot = lookup("kendrick");
@@ -151,7 +147,7 @@ try {
         pageId: "page-1",
       });
       bot.parentId = "cell";
-      bot.y = dy ?? -9;
+      bot.y = dy;
       const path = tmp + "/source.imhotep";
       write(path, JSON.stringify(env));
       const { id } = JSON.parse(cli("import", path, "--name", key));
@@ -166,9 +162,15 @@ try {
       const a = await raw(ref),
         b = await raw(png);
       assert.equal(a.length, b.length);
-      const diff = Buffer.alloc(a.length);
-      let count = 0;
+      const diff = Buffer.alloc(a.length),
+        strict = Buffer.alloc(a.length);
+      let count = 0,
+        exactDifferences = 0;
       for (let i = 0; i < a.length; i += 3) {
+        if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) {
+          exactDifferences++;
+          strict[i] = 255;
+        }
         const mismatch = [0, 1, 2].some(
           (j) => Math.abs(a[i + j] - b[i + j]) > 32,
         );
@@ -180,11 +182,20 @@ try {
       await sharp(diff, { raw: { width, height, channels: 3 } })
         .png()
         .toFile(out + "/" + key + "-diff.png");
+      await sharp(strict, { raw: { width, height, channels: 3 } })
+        .png()
+        .toFile(out + "/" + key + "-exact.png");
       report.push({
         width,
         height,
         ms,
         offset,
+        boxes: boxes.length,
+        geometryMismatches: deltas.length,
+        exactDifferences,
+        exactMatchPercent: +(100 - (300 * exactDifferences) / a.length).toFixed(
+          4,
+        ),
         changedPercent: +((300 * count) / a.length).toFixed(2),
       });
     }
@@ -216,6 +227,16 @@ try {
   assert.deepEqual(errors, []);
   console.table(report);
   write(out + "/report.json", JSON.stringify(report, null, 2));
+  write(out + "/Paridade.html", comparison(out, report));
+  assert(
+    report.every((r) => r.changedPercent < 1),
+    "Regressão visual acima do limite de 1%",
+  );
+  if (process.env.IMHOTEP_EXACT === "1")
+    assert(
+      report.every((r) => r.exactDifferences === 0),
+      "Ainda há diferenças RGB. Consulte Paridade.html",
+    );
 } finally {
   await browser.close();
   rmSync(tmp, { recursive: true, force: true });

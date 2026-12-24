@@ -37,5 +37,9 @@ pub fn bundle(doc: &Document) -> Result<Value, String> {
             .collect();
         tracks.push(json!({"id":node.id,"ms":a.duration,"loop":anim.loop_anim,"frames":frames}));
     }
-    Ok(json!({"document":doc,"avatars":avatars,"tracks":tracks,"events":EVENTS}))
+    let bounds: std::collections::BTreeMap<_, _> = imhotep_layout::compute_layout(doc)
+        .into_iter()
+        .map(|(id, r)| (id, [r.x, r.y, r.width, r.height]))
+        .collect();
+    Ok(json!({"bounds":bounds,"document":doc,"avatars":avatars,"tracks":tracks,"events":EVENTS}))
 }
