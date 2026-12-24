@@ -45,6 +45,7 @@ fn camera_snap_hittest_and_vello_scene_generation() {
         StudioMode::Motion,
     ] {
         let props = CanvasProps {
+            agents: vec![("Kendrick".into(), 120., 80.)],
             document: Arc::clone(&doc),
             layout: Arc::clone(&layout),
             active_page: "page-1".into(),

@@ -8,9 +8,7 @@ use imhotep_core::vector::{parse_svg_path, path_to_contours, VectorAnchor};
 use imhotep_core::{parse_hex_color, BlendMode, Document, Effect, Node, NodeType, Paint};
 use imhotep_layout::ComputedRect;
 use vello::kurbo::{Affine, BezPath, Circle, Line, Point, Rect, RoundedRect, Stroke};
-use vello::peniko::{
-    Blob, Brush, Color, ColorStop, Compose, Fill, FontData, Gradient, Mix,
-};
+use vello::peniko::{Blob, Brush, Color, ColorStop, Compose, Fill, FontData, Gradient, Mix};
 use vello::{Glyph, Scene};
 
 use crate::interaction::{selection_bounds, ResizeHandle, SmartGuide};
@@ -47,9 +45,8 @@ pub fn build_vello_scene(
     let mut scene = Scene::new();
     let dpr = Affine::scale(scale_factor);
     let cam = props.camera;
-    let world_to_phys = dpr
-        * Affine::translate((cam.offset_x, cam.offset_y))
-        * Affine::scale(cam.zoom);
+    let world_to_phys =
+        dpr * Affine::translate((cam.offset_x, cam.offset_y)) * Affine::scale(cam.zoom);
 
     // 1. Canvas background (Paper-inspired warm alabaster light / obsidian dark)
     let bg = if props.dark_canvas {
@@ -87,8 +84,7 @@ pub fn build_vello_scene(
         .nodes
         .iter()
         .filter(|n| {
-            n.parent_id.is_none()
-                && n.page_id.as_deref().unwrap_or("page-1") == props.active_page
+            n.parent_id.is_none() && n.page_id.as_deref().unwrap_or("page-1") == props.active_page
         })
         .collect();
 
@@ -170,8 +166,20 @@ pub fn build_vello_scene(
                 None,
                 &Line::new(Point::new(tx, ty), Point::new(rx, ry)),
             );
-            scene.fill(Fill::NonZero, dpr, Color::WHITE, None, &Circle::new((rx, ry), 4.0));
-            scene.stroke(&Stroke::new(1.35), dpr, accent, None, &Circle::new((rx, ry), 4.0));
+            scene.fill(
+                Fill::NonZero,
+                dpr,
+                Color::WHITE,
+                None,
+                &Circle::new((rx, ry), 4.0),
+            );
+            scene.stroke(
+                &Stroke::new(1.35),
+                dpr,
+                accent,
+                None,
+                &Circle::new((rx, ry), 4.0),
+            );
 
             for &(_, hx, hy) in &handles[..8] {
                 let (shx, shy) = cam.world_to_screen(hx, hy);
@@ -281,15 +289,39 @@ pub fn build_vello_scene(
         let (sx0, sy0) = cam.world_to_screen(x0.min(x1), y0.min(y1));
         let (sx1, sy1) = cam.world_to_screen(x0.max(x1), y0.max(y1));
         let r = Rect::new(sx0, sy0, sx1, sy1);
-        scene.fill(Fill::NonZero, dpr, Color::from_rgba8(86, 91, 255, 32), None, &r);
-        scene.stroke(&Stroke::new(1.0), dpr, Color::from_rgba8(86, 91, 255, 220), None, &r);
+        scene.fill(
+            Fill::NonZero,
+            dpr,
+            Color::from_rgba8(86, 91, 255, 32),
+            None,
+            &r,
+        );
+        scene.stroke(
+            &Stroke::new(1.0),
+            dpr,
+            Color::from_rgba8(86, 91, 255, 220),
+            None,
+            &r,
+        );
     }
     if let Some((x0, y0, x1, y1)) = overlay.draft_shape {
         let (sx0, sy0) = cam.world_to_screen(x0.min(x1), y0.min(y1));
         let (sx1, sy1) = cam.world_to_screen(x0.max(x1), y0.max(y1));
         let r = Rect::new(sx0, sy0, sx1, sy1);
-        scene.fill(Fill::NonZero, dpr, Color::from_rgba8(86, 91, 255, 45), None, &r);
-        scene.stroke(&Stroke::new(1.5), dpr, Color::from_rgba8(86, 91, 255, 255), None, &r);
+        scene.fill(
+            Fill::NonZero,
+            dpr,
+            Color::from_rgba8(86, 91, 255, 45),
+            None,
+            &r,
+        );
+        scene.stroke(
+            &Stroke::new(1.5),
+            dpr,
+            Color::from_rgba8(86, 91, 255, 255),
+            None,
+            &r,
+        );
     }
 
     // 11. Rulers
@@ -297,6 +329,38 @@ pub fn build_vello_scene(
         draw_rulers(&mut scene, props, viewport_w, viewport_h, dpr);
     }
 
+    for (name, x, y) in &props.agents {
+        let (sx, sy) = cam.world_to_screen(*x, *y);
+        let tr = dpr * Affine::translate((sx, sy));
+        let color = Color::from_rgba8(98, 63, 215, 255);
+        let mut arrow = BezPath::new();
+        arrow.move_to((0., 0.));
+        arrow.line_to((6., 21.));
+        arrow.line_to((10., 11.));
+        arrow.line_to((21., 8.));
+        arrow.close_path();
+        scene.stroke(&Stroke::new(3.), tr, Color::WHITE, None, &arrow);
+        scene.fill(Fill::NonZero, tr, color, None, &arrow);
+        let name = name.chars().take(20).collect::<String>();
+        let w = 24. + name.chars().count() as f64 * 8.;
+        scene.fill(
+            Fill::NonZero,
+            tr,
+            color,
+            None,
+            &RoundedRect::new(12., 15., 12. + w, 39., 7.),
+        );
+        draw_simple_text(
+            &mut scene,
+            &name,
+            12.,
+            600,
+            "Inter",
+            Color::WHITE,
+            tr * Affine::translate((21., 19.)),
+            w,
+        );
+    }
     scene
 }
 
@@ -320,7 +384,10 @@ fn draw_node_recursive(
     let ry = base_rect.y + anim.and_then(|a| a.y).unwrap_or(0.0);
     let rw = anim.and_then(|a| a.width).unwrap_or(base_rect.width);
     let rh = anim.and_then(|a| a.height).unwrap_or(base_rect.height);
-    let rot = anim.and_then(|a| a.rotation).or(node.rotation).unwrap_or(0.0);
+    let rot = anim
+        .and_then(|a| a.rotation)
+        .or(node.rotation)
+        .unwrap_or(0.0);
     let opacity = anim
         .and_then(|a| a.opacity)
         .or(node.opacity)
@@ -365,13 +432,7 @@ fn draw_node_recursive(
             if let Some(col) = hex_to_vello_color(color, 1.0) {
                 let rad = doc.resolve_number(node, "radius").unwrap_or(0.0);
                 let rect = Rect::new(*x, *y, *x + rw, *y + rh);
-                scene.draw_blurred_rounded_rect(
-                    local_tf,
-                    rect,
-                    col,
-                    rad,
-                    (*blur / 2.0).max(0.5),
-                );
+                scene.draw_blurred_rounded_rect(local_tf, rect, col, rad, (*blur / 2.0).max(0.5));
             }
         }
     }
@@ -539,13 +600,7 @@ fn draw_simple_text(
     }
 }
 
-fn draw_grid(
-    scene: &mut Scene,
-    props: &CanvasProps,
-    vw: f64,
-    vh: f64,
-    scale_factor: f64,
-) {
+fn draw_grid(scene: &mut Scene, props: &CanvasProps, vw: f64, vh: f64, scale_factor: f64) {
     let cam = props.camera;
     let dpr = Affine::scale(scale_factor);
     let step = if cam.zoom < 0.35 {
@@ -588,7 +643,13 @@ fn draw_rulers(scene: &mut Scene, props: &CanvasProps, vw: f64, vh: f64, dpr: Af
         Color::from_rgba8(100, 116, 139, 200)
     };
     scene.fill(Fill::NonZero, dpr, bg, None, &Rect::new(0.0, 0.0, vw, size));
-    scene.fill(Fill::NonZero, dpr, bg, None, &Rect::new(0.0, size, size, vh));
+    scene.fill(
+        Fill::NonZero,
+        dpr,
+        bg,
+        None,
+        &Rect::new(0.0, size, size, vh),
+    );
 
     let cam = props.camera;
     let step = if cam.zoom < 0.4 { 100.0 } else { 50.0 };
@@ -683,7 +744,13 @@ fn draw_dev_redlines(
         let y = sel.center_y();
         let (x0, sy) = cam.world_to_screen(sel.right(), y);
         let (x1, _) = cam.world_to_screen(other.x, y);
-        scene.stroke(&Stroke::new(1.2), dpr, red, None, &Line::new((x0, sy), (x1, sy)));
+        scene.stroke(
+            &Stroke::new(1.2),
+            dpr,
+            red,
+            None,
+            &Line::new((x0, sy), (x1, sy)),
+        );
         draw_simple_text(
             scene,
             &format!("{gap:.0}px"),
@@ -699,7 +766,13 @@ fn draw_dev_redlines(
         let y = sel.center_y();
         let (x0, sy) = cam.world_to_screen(other.right(), y);
         let (x1, _) = cam.world_to_screen(sel.x, y);
-        scene.stroke(&Stroke::new(1.2), dpr, red, None, &Line::new((x0, sy), (x1, sy)));
+        scene.stroke(
+            &Stroke::new(1.2),
+            dpr,
+            red,
+            None,
+            &Line::new((x0, sy), (x1, sy)),
+        );
         draw_simple_text(
             scene,
             &format!("{gap:.0}px"),
@@ -717,7 +790,13 @@ fn draw_dev_redlines(
         let x = sel.center_x();
         let (sx, y0) = cam.world_to_screen(x, sel.bottom());
         let (_, y1) = cam.world_to_screen(x, other.y);
-        scene.stroke(&Stroke::new(1.2), dpr, red, None, &Line::new((sx, y0), (sx, y1)));
+        scene.stroke(
+            &Stroke::new(1.2),
+            dpr,
+            red,
+            None,
+            &Line::new((sx, y0), (sx, y1)),
+        );
         draw_simple_text(
             scene,
             &format!("{gap:.0}px"),
@@ -731,7 +810,12 @@ fn draw_dev_redlines(
     }
 }
 
-fn draw_vector_anchors(scene: &mut Scene, anchors: &[VectorAnchor], cam: crate::Camera, dpr: Affine) {
+fn draw_vector_anchors(
+    scene: &mut Scene,
+    anchors: &[VectorAnchor],
+    cam: crate::Camera,
+    dpr: Affine,
+) {
     let accent = Color::from_rgba8(86, 91, 255, 255);
     let handle_col = Color::from_rgba8(14, 165, 233, 255);
 
@@ -766,8 +850,20 @@ fn draw_vector_anchors(scene: &mut Scene, anchors: &[VectorAnchor], cam: crate::
                 None,
                 &Line::new((ax, ay), (hx, hy)),
             );
-            scene.fill(Fill::NonZero, dpr, Color::WHITE, None, &Circle::new((hx, hy), 3.5));
-            scene.stroke(&Stroke::new(1.2), dpr, handle_col, None, &Circle::new((hx, hy), 3.5));
+            scene.fill(
+                Fill::NonZero,
+                dpr,
+                Color::WHITE,
+                None,
+                &Circle::new((hx, hy), 3.5),
+            );
+            scene.stroke(
+                &Stroke::new(1.2),
+                dpr,
+                handle_col,
+                None,
+                &Circle::new((hx, hy), 3.5),
+            );
         }
         let r = Rect::new(ax - 4.0, ay - 4.0, ax + 4.0, ay + 4.0);
         scene.fill(Fill::NonZero, dpr, Color::WHITE, None, &r);
@@ -851,11 +947,8 @@ fn paint_to_vello_brush(paint: &Paint, w: f64, h: f64) -> Option<Brush> {
             if cs.is_empty() {
                 return None;
             }
-            let grad = Gradient::new_radial(
-                (cx * w, cy * h),
-                (radius * w.max(h)).max(1.0) as f32,
-            )
-            .with_stops(cs.as_slice());
+            let grad = Gradient::new_radial((cx * w, cy * h), (radius * w.max(h)).max(1.0) as f32)
+                .with_stops(cs.as_slice());
             Some(Brush::Gradient(grad))
         }
         _ => None,

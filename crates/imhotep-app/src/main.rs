@@ -42,6 +42,14 @@ fn resolve_data_dir(arg: Option<PathBuf>) -> PathBuf {
             return PathBuf::from(env_dir);
         }
     }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe
+            .parent()
+            .filter(|dir| dir.join("engine/scripts/native-browser.mjs").is_file())
+        {
+            return dir.join("data");
+        }
+    }
     PathBuf::from("./data")
 }
 

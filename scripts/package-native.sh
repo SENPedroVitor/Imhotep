@@ -11,7 +11,8 @@ OUT_DIR="$ROOT_DIR/artifacts/native-linux-x64"
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 
-cp "$ROOT_DIR/target/release/imhotep" "$OUT_DIR/imhotep"
+bun install --frozen-lockfile
+bun scripts/package-studio.mjs "$ROOT_DIR/target/release/imhotep" "$OUT_DIR"
 chmod +x "$OUT_DIR/imhotep"
 cp "$ROOT_DIR/README.md" "$OUT_DIR/README.md"
 

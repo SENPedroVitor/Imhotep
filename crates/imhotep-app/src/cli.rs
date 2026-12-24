@@ -114,7 +114,7 @@ pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error:
             }
         }
         CliAction::Import { file, name } => {
-            let stem = name.unwrap_or_else(|| {
+            let stem = name.clone().unwrap_or_else(|| {
                 file.file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or("Importado")
@@ -125,12 +125,15 @@ pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error:
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_lowercase();
-            let doc = match ext.as_str() {
+            let mut doc = match ext.as_str() {
                 "imhotep" => load_imhotep(&file)?,
                 "svg" => import_svg(&stem, &fs::read_to_string(&file)?)?,
                 "pen" => import_pen_json(&stem, &fs::read_to_string(&file)?)?,
                 _ => import_figma_json(&fs::read_to_string(&file)?)?,
             };
+            if let Some(title) = name {
+                doc.name = title;
+            }
             let rec = store.create(&stem, Some(doc))?;
             println!("{}", serde_json::to_string_pretty(&rec)?);
         }

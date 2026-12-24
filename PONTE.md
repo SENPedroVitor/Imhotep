@@ -1,0 +1,66 @@
+# Imhotep Studio para Linux e Windows
+
+Extraia a pasta inteira para um local gravável. Abra Imhotep.exe no Windows ou execute ./imhotep no Linux x64. Mantenha engine ao lado do executável. Não precisa instalar Visual Studio, Bun ou Rust. No Linux, use uma sessão gráfica com drivers compatíveis com wgpu. O pacote portátil usa data ao lado do executável. Para manter seu banco antigo, aponte IMHOTEP_DATA_DIR para a pasta de dados antes de iniciar e antes de registrar a conexão. Faça backup primeiro.
+
+Em **Meus canvases**, crie um projeto ou clique na prévia para continuar. Para carregar o exemplo uma única vez, abra o terminal na pasta extraída.
+
+Windows PowerShell
+
+```powershell
+.\Imhotep.exe cli import .\examples\vinyl-sundays.imhotep --name "Vinyl Sundays"
+```
+
+Linux
+
+```sh
+./imhotep cli import examples/vinyl-sundays.imhotep --name "Vinyl Sundays"
+```
+
+## Conexão local
+
+Abra **Agentes e skills**. A detecção procura codex, claude e opencode no PATH do processo. Se instalou uma CLI depois de abrir o aplicativo, reinicie o app. O indicador mostra o último cliente a iniciar uma conexão, sem garantir que ainda esteja conectado.
+
+- **Codex CLI e Codex App** • Clique em Registrar MCP uma vez. A ação executa codex mcp add com caminhos absolutos no perfil do usuário. Se preferir, copie o TOML para o config.toml do perfil que o aplicativo usa. Confira com `codex mcp get imhotep`. As sessões futuras carregam o servidor automaticamente se o perfil tiver MCP habilitado. Se existir uma configuração antiga, revise os caminhos antes de substituí-la.
+- **Claude Code** • Use Registrar MCP para configurar no escopo de usuário ou carregue o diretório integrations/studio com --plugin-dir se o executável imhotep estiver no PATH.
+- **Claude Desktop** • Copie o JSON e mescle a entrada imhotep em mcpServers na configuração do aplicativo.
+- **OpenCode** • Copie a configuração em Agentes e skills e mescle a entrada em mcp no opencode.json. O botão aparece quando a CLI é detectada.
+- **Outros agentes MCP** • Configure o transporte stdio. O comando é o caminho absoluto de imhotep e os argumentos são --data-dir, a pasta absoluta de dados e mcp.
+
+Reinicie o cliente e aceite os pedidos de autorização. O MCP local permite ler e editar todos os projetos nessa pasta. Não registre clientes não confiáveis. Mover o aplicativo exige atualizar os caminhos.
+
+## Plugin opcional para Codex
+
+O plugin inclui as três skills e um servidor MCP que chama imhotep pelo PATH. Use apenas um registro por cliente. Para usar o plugin em vez do registro manual, inclua a pasta extraída no PATH, confirme que imhotep aponta para este binário e rode na pasta do pacote com uma versão do Codex que suporte plugins.
+
+```sh
+codex plugin marketplace add .
+codex plugin add imhotep@imhotep-studio
+```
+
+## Sessão SSH
+
+Se o terminal SSH roda na máquina do Studio com o mesmo perfil configurado, basta iniciar uma sessão nova do Codex. Em outra máquina, faça a conexão pelo SSH já autorizado. No computador que executa o agente, teste primeiro o alias SSH studio-pc para a máquina do Imhotep. Depois registre uma vez com os caminhos reais da máquina do Studio.
+
+```sh
+codex mcp add imhotep -- ssh -T -o BatchMode=yes studio-pc /opt/Imhotep/imhotep --data-dir /home/pedro/Imhotep/data mcp
+```
+
+A máquina do agente precisa conseguir alcançar a do aplicativo. Uma sessão SSH no sentido inverso não dá esse acesso automaticamente. O Imhotep não lê terminais, credenciais ou conversas em andamento.
+
+## Referências e cursores
+
+Em **Navegador**, digite uma URL e clique em Abrir ou escreva um termo e clique em Pinterest. Use o clique na página, a barra inferior de texto, Inserir, Enter, Subir, Descer e Atualizar. A visualização é interativa por capturas. O motor auxiliar usa Bun e Playwright incluídos, com Edge, Chrome ou Chromium instalado. Defina CHROMIUM_PATH se necessário. O perfil é temporário. Não digite senhas na barra de texto.
+
+A pesquisa MCP abre o navegador do aplicativo e reinicia a aba temporária para pesquisar pins públicos. Ela envia o termo ao Pinterest. A disponibilidade depende de rede, login e da página. Os resultados incluem links, texto e, quando carregadas, URLs de imagens. A ferramenta pode enviar ao agente uma captura da busca pública aberta em um perfil novo. O agente não recebe controle geral da navegação. As skills são orientações, e o agente precisa segui-las.
+
+Exemplo de pedido ao agente
+
+> Leia design_skills, liste os projetos e abra o canvas Vinyl Sundays. Use search_pinterest para buscar referências de capas editoriais de jazz. Cite os links e proponha uma direção visual original. Use agent_cursor em cada camada que for editar. Faça mudanças pequenas e valide com lint_design e render_frame.
+
+O cursor mostra a camada indicada pelo agente ou a última camada alterada em uma revisão externa. Ele interpola o movimento entre posições e desaparece após cinco segundos. Mantenha o canvas e a página correspondentes abertos. Atualizações em lote aparecem juntas.
+
+## ChatGPT e MCP HTTP
+
+O adaptador opcional atende somente em http://127.0.0.1:4874/mcp. Defina IMHOTEP_BRIDGE_TOKEN com um segredo aleatório de pelo menos 32 caracteres no ambiente do processo. Execute `./engine/bun engine/scripts/studio-http.mjs` no Linux ou `.\engine\bun.exe engine\scripts\studio-http.mjs` no Windows. O adaptador exige Authorization Bearer. Por padrão permite leitura dos projetos, cursor e pesquisa. IMHOTEP_ALLOW_EDITS=1 habilita criação de projeto, tela e alterações. Feche o processo para desligar.
+
+O ChatGPT na nuvem precisa de um endpoint HTTPS acessível e de uma conta com suporte a apps MCP personalizados. Um proxy autenticado deve validar o acesso do cliente, incluindo OAuth quando exigido, e enviar o segredo local ao adaptador pelo lado do servidor. Não exponha a porta diretamente. Cadastre o endpoint no cliente e autorize o acesso. O pacote não hospeda o serviço nem publica um app no catálogo do ChatGPT.

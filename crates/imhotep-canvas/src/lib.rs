@@ -17,6 +17,7 @@ use std::sync::Arc;
 /// Snapshot of editor state passed into the GPU Vello canvas each frame.
 #[derive(Debug, Clone)]
 pub struct CanvasProps {
+    pub agents:Vec<(String,f64,f64)>,
     pub document: Arc<Document>,
     pub layout: Arc<HashMap<String, ComputedRect>>,
     pub active_page: String,

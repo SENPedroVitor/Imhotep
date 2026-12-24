@@ -120,9 +120,9 @@ impl SqliteStore {
     }
 
     pub fn list(&self) -> StorageResult<Vec<ProjectMeta>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, name, revision, updatedAt FROM projects ORDER BY updatedAt DESC")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, revision, updatedAt FROM projects ORDER BY updatedAt DESC",
+        )?;
         let rows = stmt
             .query_map([], |r| {
                 Ok(ProjectMeta {
@@ -242,19 +242,35 @@ impl SqliteStore {
         author: &str,
         summary: &str,
     ) -> StorageResult<ProjectRecord> {
+        self.save_checked(
+            project_id,
+            doc,
+            author,
+            summary,
+            self.get(project_id)?.revision,
+        )
+    }
+
+    pub fn save_checked(
+        &self,
+        project_id: &str,
+        doc: &Document,
+        author: &str,
+        summary: &str,
+        expected: i64,
+    ) -> StorageResult<ProjectRecord> {
         let validated = validate_document(doc.clone())?;
-        let current = self.get(project_id)?;
-        let next_rev = current.revision + 1;
+        let next_rev = expected + 1;
         let now = Utc::now().to_rfc3339();
         let json = serde_json::to_string(&validated)?;
         let op_id = new_id();
         let fp = sha256_hex(&json);
 
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE projects SET name = ?, revision = ?, document = ?, updatedAt = ? WHERE id = ?",
-            params![validated.name, next_rev, json, now, project_id],
-        )?;
+        if tx.execute(
+            "UPDATE projects SET name = ?, revision = ?, document = ?, updatedAt = ? WHERE id = ? AND revision = ?",
+            params![validated.name, next_rev, json, now, project_id,expected],
+        )?!=1{return Err(StorageError::conflict("Outra sessão editou o documento. Atualize e tente de novo."));}
         tx.execute(
             "INSERT INTO revisions(projectId, revision, document, author, operationId, fingerprint, summary, createdAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
             params![project_id, next_rev, json, author, op_id, fp, summary, now],

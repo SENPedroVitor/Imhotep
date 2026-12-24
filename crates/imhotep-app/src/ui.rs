@@ -43,6 +43,7 @@ enum SidebarTab {
 
 #[derive(Debug, Clone)]
 enum Message {
+    Hub(hub::HubMsg),
     Canvas(CanvasEvent),
     SelectTool(CanvasTool),
     SelectMode(StudioMode),
@@ -124,7 +125,10 @@ enum AlignAxis {
     Bottom,
 }
 
+#[path = "hub.rs"]
+mod hub;
 struct StudioApp {
+    hub: hub::Hub,
     data_dir: PathBuf,
     projects: Vec<ProjectMeta>,
     revisions: Vec<RevisionEntry>,
@@ -217,6 +221,7 @@ impl StudioApp {
         }
 
         let mut app = Self {
+            hub: hub::Hub::new(&data_dir),
             data_dir,
             projects,
             revisions,
@@ -276,7 +281,18 @@ impl StudioApp {
             }
             _ => None,
         });
-        let tick_ms = if self.motion_playing { 16 } else { 1500 };
+        let tick_ms = if self.motion_playing {
+            16
+        } else if self
+            .hub
+            .cursors
+            .values()
+            .any(|v| v.4.elapsed().as_millis() < 400)
+        {
+            25
+        } else {
+            200
+        };
         let timer = iced::time::every(Duration::from_millis(tick_ms)).map(|_| Message::Tick);
         Subscription::batch([keys, timer])
     }
@@ -286,12 +302,22 @@ impl StudioApp {
         self.layout = Arc::new(compute_layout(&next));
         self.document = Arc::new(next);
         if let Ok(store) = SqliteStore::open(&self.data_dir) {
-            if let Ok(saved) = store.save_direct(&self.project_id, &self.document, "studio", summary)
-            {
-                self.revision = saved.revision;
-                self.projects = store.list().unwrap_or_default();
-                self.revisions = store.history(&self.project_id).unwrap_or_default();
-                self.status = summary.to_string();
+            match store.save_checked(
+                &self.project_id,
+                &self.document,
+                "studio",
+                summary,
+                self.revision,
+            ) {
+                Ok(saved) => {
+                    self.revision = saved.revision;
+                    self.projects = store.list().unwrap_or_default();
+                    self.revisions = store.history(&self.project_id).unwrap_or_default();
+                    self.status = summary.to_string();
+                }
+                Err(err) => {
+                    self.status = format!("Não salvo • {err}");
+                }
             }
         }
         self.sync_inspector();
@@ -343,11 +369,15 @@ impl StudioApp {
         };
         let mut changes = Map::new();
         changes.insert(key.into(), value);
-        self.apply_ops(&[Operation::UpdateNode { id, changes }], &format!("Update {key}"));
+        self.apply_ops(
+            &[Operation::UpdateNode { id, changes }],
+            &format!("Update {key}"),
+        );
     }
 
     fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
+            Message::Hub(m) => return self.hub_event(m),
             Message::Canvas(ev) => self.handle_canvas_event(ev),
             Message::SelectTool(t) => {
                 self.tool = t;
@@ -388,7 +418,10 @@ impl StudioApp {
                 if let Some(n) = self.document.node(&id) {
                     let mut c = Map::new();
                     c.insert("visible".into(), json!(!n.visible));
-                    self.apply_ops(&[Operation::UpdateNode { id, changes: c }], "Toggle visibility");
+                    self.apply_ops(
+                        &[Operation::UpdateNode { id, changes: c }],
+                        "Toggle visibility",
+                    );
                 }
             }
             Message::ToggleLock(id) => {
@@ -423,7 +456,8 @@ impl StudioApp {
                     }
                 }
                 if min_x.is_finite() {
-                    self.camera.fit_bounds(min_x, min_y, max_x, max_y, 900.0, 740.0);
+                    self.camera
+                        .fit_bounds(min_x, min_y, max_x, max_y, 900.0, 740.0);
                 }
             }
             Message::Undo => {
@@ -751,16 +785,48 @@ impl StudioApp {
                 self.motion_playing = false;
             }
             Message::Tick => {
+                self.hub_tick();
                 if self.motion_playing {
-                    self.motion_time_ms = (self.motion_time_ms + 16.0) % 2000.0;
-                } else if let Ok(store) = SqliteStore::open(&self.data_dir) {
+                    self.motion_time_ms = (self.motion_time_ms + 16.) % 2000.;
+                }
+                if self.hub.poll.elapsed().as_millis() < 350 {
+                    return Task::none();
+                }
+
+                if let Ok(store) = SqliteStore::open(&self.data_dir) {
+                    self.hub.poll = std::time::Instant::now();
+                    if let Ok(list) = store.list() {
+                        self.projects = list;
+                    }
+                    self.hub.previews(&store, &self.projects);
+                    if !self
+                        .projects
+                        .iter()
+                        .any(|p| p.id == self.project_id && p.revision > self.revision)
+                    {
+                        return Task::none();
+                    }
                     if let Ok(rec) = store.get(&self.project_id) {
                         if rec.revision > self.revision {
+                            let edited = rec
+                                .document
+                                .nodes
+                                .iter()
+                                .rev()
+                                .find(|n| self.document.node(&n.id) != Some(*n))
+                                .map(|n| n.id.clone());
+                            self.history.clear();
                             self.revision = rec.revision;
                             self.layout = Arc::new(compute_layout(&rec.document));
                             self.document = Arc::new(rec.document);
                             self.revisions = store.history(&self.project_id).unwrap_or_default();
                             self.sync_inspector();
+                            if let Some((r, entry)) = edited
+                                .and_then(|id| self.layout.get(&id))
+                                .zip(self.revisions.first())
+                            {
+                                self.hub.cursor(entry.author.clone(), r);
+                            }
                             self.status = format!("Live MCP sync · rev {}", self.revision);
                         }
                     }
@@ -768,7 +834,8 @@ impl StudioApp {
             }
             Message::SaveImhotepFile => {
                 let out_dir = self.data_dir.join("exports");
-                let path = out_dir.join(format!("{}.imhotep", self.document.name.replace(' ', "_")));
+                let path =
+                    out_dir.join(format!("{}.imhotep", self.document.name.replace(' ', "_")));
                 match save_imhotep(&self.document, &path) {
                     Ok(()) => self.status = format!("Saved {}", path.display()),
                     Err(e) => self.status = format!("Save error: {e}"),
@@ -825,6 +892,18 @@ impl StudioApp {
             Message::SwitchProject(pid) => {
                 if let Ok(store) = SqliteStore::open(&self.data_dir) {
                     if let Ok(rec) = store.get(&pid) {
+                        self.hub.screen = 0;
+                        self.hub.cursors.clear();
+                        self.proto_preview = None;
+                        self.inline_editing = None;
+                        self.history.clear();
+                        self.camera = Camera::default();
+                        self.active_page = rec
+                            .document
+                            .pages
+                            .first()
+                            .map(|p| p.id.clone())
+                            .unwrap_or_default();
                         self.project_id = rec.id;
                         self.revision = rec.revision;
                         self.revisions = store.history(&self.project_id).unwrap_or_default();
@@ -844,9 +923,21 @@ impl StudioApp {
             }
             Message::NewProject => {
                 if let Ok(store) = SqliteStore::open(&self.data_dir) {
-                    let name = format!("Untitled {}", self.projects.len() + 1);
+                    let name = format!("Canvas {}", self.projects.len() + 1);
                     if let Ok(rec) = store.create(&name, None) {
                         self.projects = store.list().unwrap_or_default();
+                        self.hub.screen = 0;
+                        self.hub.cursors.clear();
+                        self.proto_preview = None;
+                        self.inline_editing = None;
+                        self.history.clear();
+                        self.camera = Camera::default();
+                        self.active_page = rec
+                            .document
+                            .pages
+                            .first()
+                            .map(|p| p.id.clone())
+                            .unwrap_or_default();
                         self.project_id = rec.id;
                         self.revision = rec.revision;
                         self.revisions = store.history(&self.project_id).unwrap_or_default();
@@ -858,6 +949,9 @@ impl StudioApp {
                 }
             }
             Message::KeyboardEvent(key, mods) => {
+                if self.hub.screen != 0 {
+                    return Task::none();
+                }
                 if self.inline_editing.is_some() {
                     if key == Key::Named(Named::Escape) {
                         self.inline_editing = None;
@@ -1087,6 +1181,9 @@ impl StudioApp {
     fn view(&self) -> Element<'_, Message> {
         let p = Palette::for_mode(self.dark_mode);
 
+        if self.hub.screen != 0 {
+            return self.hub_view(p);
+        }
         let top_bar = self.view_header_bar(p);
         let left_panel = self.view_left_sidebar(p);
         let center = self.view_canvas_stage(p);
@@ -1116,19 +1213,20 @@ impl StudioApp {
     /// zoom pill, preview, export, and theme toggle.
     fn view_header_bar(&self, p: Palette) -> Element<'_, Message> {
         let mut tabs = Row::new().spacing(4).align_y(Alignment::Center);
-        for proj in self.projects.iter().take(5) {
+        for (i, label) in [(1, "Início"), (2, "Web"), (3, "Agentes")] {
+            tabs = tabs.push(
+                button(text(label).size(12))
+                    .padding([5, 7])
+                    .style(tab_style(p, false))
+                    .on_press(Message::Hub(hub::HubMsg::Go(i))),
+            );
+        }
+        for proj in self.projects.iter().filter(|p| p.id == self.project_id) {
             let active = proj.id == self.project_id;
             let tab_btn = button(
                 row![
-                    icons::page(
-                        12.0,
-                        if active {
-                            p.text_primary
-                        } else {
-                            p.text_muted
-                        }
-                    ),
-                    text(&proj.name).size(12)
+                    icons::page(12.0, if active { p.text_primary } else { p.text_muted }),
+                    text(proj.name.chars().take(15).collect::<String>()).size(12)
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -1227,9 +1325,15 @@ impl StudioApp {
         .align_y(Alignment::Center);
 
         container(
-            row![tabs, space::horizontal(), mode_pill, space::horizontal(), right_actions]
-                .padding([6, 12])
-                .align_y(Alignment::Center),
+            row![
+                tabs,
+                space::horizontal(),
+                mode_pill,
+                space::horizontal(),
+                right_actions
+            ]
+            .padding([6, 12])
+            .align_y(Alignment::Center),
         )
         .width(Length::Fill)
         .height(Length::Fixed(40.0))
@@ -1318,8 +1422,7 @@ impl StudioApp {
                     .push(rule::horizontal(1).style(subtle_rule_style(p)))
                     .push(space::vertical().height(4))
                     .push(
-                        container(text("Layers").size(11).color(p.text_secondary))
-                            .padding([2, 4]),
+                        container(text("Layers").size(11).color(p.text_secondary)).padding([2, 4]),
                     );
 
                 let roots: Vec<&Node> = self
@@ -1401,7 +1504,10 @@ impl StudioApp {
                     );
                 for tok in &self.document.tokens {
                     let val_str = tok.value.to_string().trim_matches('"').to_string();
-                    let mut r = Row::new().spacing(8).padding([4, 6]).align_y(Alignment::Center);
+                    let mut r = Row::new()
+                        .spacing(8)
+                        .padding([4, 6])
+                        .align_y(Alignment::Center);
                     if imhotep_core::parse_hex_color(&val_str).is_some() {
                         r = r.push(
                             container(space::horizontal())
@@ -1511,14 +1617,7 @@ impl StudioApp {
         } else {
             icons::eye_off(12.0, p.text_secondary)
         };
-        let lock_icon = icons::lock(
-            11.5,
-            if node.locked {
-                p.accent
-            } else {
-                p.text_muted
-            },
-        );
+        let lock_icon = icons::lock(11.5, if node.locked { p.accent } else { p.text_muted });
 
         let r = row![
             button(row_content)
@@ -1559,10 +1658,12 @@ impl StudioApp {
             for inter in &self.document.interactions {
                 if let Some(src) = self.document.node(&inter.source_id) {
                     interactables = interactables.push(
-                        button(text(format!("Click '{}' -> {:?}", src.name, inter.action)).size(12))
-                            .padding([8, 14])
-                            .style(pill_button_style(p, false))
-                            .on_press(Message::ProtoTriggerClick(src.id.clone())),
+                        button(
+                            text(format!("Click '{}' -> {:?}", src.name, inter.action)).size(12),
+                        )
+                        .padding([8, 14])
+                        .style(pill_button_style(p, false))
+                        .on_press(Message::ProtoTriggerClick(src.id.clone())),
                     );
                 }
             }
@@ -1583,7 +1684,9 @@ impl StudioApp {
                     .spacing(8)
                     .align_y(Alignment::Center),
                     rule::horizontal(1).style(hairline_rule_style(p)),
-                    text("Trigger interactive flows:").size(12).color(p.text_secondary),
+                    text("Trigger interactive flows:")
+                        .size(12)
+                        .color(p.text_secondary),
                     interactables,
                 ]
                 .spacing(12)
@@ -1596,6 +1699,7 @@ impl StudioApp {
         }
 
         let props = CanvasProps {
+            agents: self.hub.points(),
             document: Arc::clone(&self.document),
             layout: Arc::clone(&self.layout),
             active_page: self.active_page.clone(),
@@ -1638,20 +1742,56 @@ impl StudioApp {
         };
         let rail = container(
             column![
-                tool_btn(CanvasTool::Select, icons::cursor(15.0, ic(CanvasTool::Select)).into()),
-                tool_btn(CanvasTool::Frame, icons::frame(15.0, ic(CanvasTool::Frame)).into()),
-                tool_btn(CanvasTool::Hand, icons::hand(15.0, ic(CanvasTool::Hand)).into()),
+                tool_btn(
+                    CanvasTool::Select,
+                    icons::cursor(15.0, ic(CanvasTool::Select)).into()
+                ),
+                tool_btn(
+                    CanvasTool::Frame,
+                    icons::frame(15.0, ic(CanvasTool::Frame)).into()
+                ),
+                tool_btn(
+                    CanvasTool::Hand,
+                    icons::hand(15.0, ic(CanvasTool::Hand)).into()
+                ),
                 rail_sep(),
-                tool_btn(CanvasTool::Rectangle, icons::rect(15.0, ic(CanvasTool::Rectangle)).into()),
-                tool_btn(CanvasTool::Ellipse, icons::ellipse(15.0, ic(CanvasTool::Ellipse)).into()),
-                tool_btn(CanvasTool::Line, icons::line(15.0, ic(CanvasTool::Line)).into()),
-                tool_btn(CanvasTool::Arrow, icons::arrow(15.0, ic(CanvasTool::Arrow)).into()),
-                tool_btn(CanvasTool::Polygon, icons::polygon(15.0, ic(CanvasTool::Polygon)).into()),
-                tool_btn(CanvasTool::Star, icons::star(15.0, ic(CanvasTool::Star)).into()),
+                tool_btn(
+                    CanvasTool::Rectangle,
+                    icons::rect(15.0, ic(CanvasTool::Rectangle)).into()
+                ),
+                tool_btn(
+                    CanvasTool::Ellipse,
+                    icons::ellipse(15.0, ic(CanvasTool::Ellipse)).into()
+                ),
+                tool_btn(
+                    CanvasTool::Line,
+                    icons::line(15.0, ic(CanvasTool::Line)).into()
+                ),
+                tool_btn(
+                    CanvasTool::Arrow,
+                    icons::arrow(15.0, ic(CanvasTool::Arrow)).into()
+                ),
+                tool_btn(
+                    CanvasTool::Polygon,
+                    icons::polygon(15.0, ic(CanvasTool::Polygon)).into()
+                ),
+                tool_btn(
+                    CanvasTool::Star,
+                    icons::star(15.0, ic(CanvasTool::Star)).into()
+                ),
                 rail_sep(),
-                tool_btn(CanvasTool::Pen, icons::pen(15.0, ic(CanvasTool::Pen)).into()),
-                tool_btn(CanvasTool::Text, icons::text_tool(15.0, ic(CanvasTool::Text)).into()),
-                tool_btn(CanvasTool::Comment, icons::comment(15.0, ic(CanvasTool::Comment)).into()),
+                tool_btn(
+                    CanvasTool::Pen,
+                    icons::pen(15.0, ic(CanvasTool::Pen)).into()
+                ),
+                tool_btn(
+                    CanvasTool::Text,
+                    icons::text_tool(15.0, ic(CanvasTool::Text)).into()
+                ),
+                tool_btn(
+                    CanvasTool::Comment,
+                    icons::comment(15.0, ic(CanvasTool::Comment)).into()
+                ),
             ]
             .spacing(3)
             .align_x(Alignment::Center),
@@ -1742,7 +1882,11 @@ impl StudioApp {
             .push(
                 button(icons::grid_dots(
                     13.5,
-                    if self.show_grid { p.accent } else { p.text_secondary },
+                    if self.show_grid {
+                        p.accent
+                    } else {
+                        p.text_secondary
+                    },
                 ))
                 .padding(5)
                 .style(icon_button_style(p, self.show_grid))
@@ -1907,8 +2051,12 @@ impl StudioApp {
                             .padding([5, 8])
                             .style(pill_button_style(p, false))
                             .on_press(Message::ToggleMotionPlay),
-                        slider(0.0..=2000.0, self.motion_time_ms as f32, Message::ScrubMotion)
-                            .width(Length::Fixed(340.0)),
+                        slider(
+                            0.0..=2000.0,
+                            self.motion_time_ms as f32,
+                            Message::ScrubMotion
+                        )
+                        .width(Length::Fixed(340.0)),
                         text(format!("{:.0} ms", self.motion_time_ms))
                             .size(11)
                             .color(p.text_secondary),
@@ -2024,10 +2172,22 @@ impl StudioApp {
                         };
                         let flex_track = container(
                             row![
-                                dir_btn(LayoutMode::None, icons::layout_free(13.0, lc(LayoutMode::None)).into()),
-                                dir_btn(LayoutMode::Horizontal, icons::layout_row(13.0, lc(LayoutMode::Horizontal)).into()),
-                                dir_btn(LayoutMode::Vertical, icons::layout_col(13.0, lc(LayoutMode::Vertical)).into()),
-                                dir_btn(LayoutMode::Grid, icons::layout_grid(13.0, lc(LayoutMode::Grid)).into()),
+                                dir_btn(
+                                    LayoutMode::None,
+                                    icons::layout_free(13.0, lc(LayoutMode::None)).into()
+                                ),
+                                dir_btn(
+                                    LayoutMode::Horizontal,
+                                    icons::layout_row(13.0, lc(LayoutMode::Horizontal)).into()
+                                ),
+                                dir_btn(
+                                    LayoutMode::Vertical,
+                                    icons::layout_col(13.0, lc(LayoutMode::Vertical)).into()
+                                ),
+                                dir_btn(
+                                    LayoutMode::Grid,
+                                    icons::layout_grid(13.0, lc(LayoutMode::Grid)).into()
+                                ),
                             ]
                             .spacing(2),
                         )
@@ -2093,8 +2253,12 @@ impl StudioApp {
                         .push(text("Blending").size(12).color(p.text_primary))
                         .push(
                             row![
-                                slider(0.0..=1.0, n.opacity.unwrap_or(1.0) as f32, Message::EditOpacity)
-                                    .width(Length::Fill),
+                                slider(
+                                    0.0..=1.0,
+                                    n.opacity.unwrap_or(1.0) as f32,
+                                    Message::EditOpacity
+                                )
+                                .width(Length::Fill),
                                 text(format!("{op_pct:.0}%"))
                                     .size(11)
                                     .color(p.text_secondary),
@@ -2500,9 +2664,12 @@ impl StudioApp {
                     );
                 for issue in lint.issues.iter().take(6) {
                     col = col.push(
-                        text(format!("[{}] {}: {}", issue.severity, issue.name, issue.message))
-                            .size(10.5)
-                            .color(p.text_secondary),
+                        text(format!(
+                            "[{}] {}: {}",
+                            issue.severity, issue.name, issue.message
+                        ))
+                        .size(10.5)
+                        .color(p.text_secondary),
                     );
                 }
             }

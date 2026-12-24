@@ -1,5 +1,7 @@
 # Imhotep
 
+[Guia do Studio, navegador, skills e conexões MCP](PONTE.md). Para gerar um pacote portátil no sistema de destino, use `bun install --frozen-lockfile`, `cargo build --locked --release --bin imhotep` e `bun scripts/package-studio.mjs target/release/imhotep artifacts/studio`. No Windows acrescente .exe ao caminho do binário. O navegador e o adaptador HTTP usam o Bun empacotado.
+
 Editor de design para pessoas e agentes. Edite pelo aplicativo nativo, acompanhe pelo navegador ou conecte agentes via MCP. Consulte o [guia do Estúdio](ESTUDIO.md) para importar, automatizar e versionar projetos.
 
 O núcleo é headless: documento validado em SQLite, revisão com concorrência otimista, operações transacionais e idempotentes com autoria, renderização SVG/PNG sem navegador e exportação para HTML, React/TSX e Tailwind/TSX.

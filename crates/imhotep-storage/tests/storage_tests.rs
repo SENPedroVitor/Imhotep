@@ -24,6 +24,8 @@ fn sqlite_store_transactions_idempotency_and_backup() {
     };
 
     let r1 = store.mutate(&proj.id, &req).unwrap();
+    assert!(store.save_checked(&proj.id, &proj.document, "studio", "edição atrasada", 0).is_err());
+    assert_eq!(store.get(&proj.id).unwrap().revision, 1);
     assert_eq!(r1.revision, 1);
     assert!(!r1.replayed);
 

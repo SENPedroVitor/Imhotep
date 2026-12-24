@@ -1,0 +1,7 @@
+{
+  "name": "imhotep",
+  "version": "0.1.0",
+  "description": "Design nativo compartilhado, referências do Pinterest e revisão no Imhotep.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}
