@@ -64,3 +64,29 @@ O cursor mostra a camada indicada pelo agente ou a última camada alterada em um
 O adaptador opcional atende somente em http://127.0.0.1:4874/mcp. Defina IMHOTEP_BRIDGE_TOKEN com um segredo aleatório de pelo menos 32 caracteres no ambiente do processo. Execute `./engine/bun engine/scripts/studio-http.mjs` no Linux ou `.\engine\bun.exe engine\scripts\studio-http.mjs` no Windows. O adaptador exige Authorization Bearer. Por padrão permite leitura dos projetos, cursor e pesquisa. IMHOTEP_ALLOW_EDITS=1 habilita criação de projeto, tela e alterações. Feche o processo para desligar.
 
 O ChatGPT na nuvem precisa de um endpoint HTTPS acessível e de uma conta com suporte a apps MCP personalizados. Um proxy autenticado deve validar o acesso do cliente, incluindo OAuth quando exigido, e enviar o segredo local ao adaptador pelo lado do servidor. Não exponha a porta diretamente. Cadastre o endpoint no cliente e autorize o acesso. O pacote não hospeda o serviço nem publica um app no catálogo do ChatGPT.
+
+## Desenho progressivo e comparação
+
+Abra o projeto no Studio e conecte um cliente MCP à mesma pasta de dados. Consulte `list_projects` e `describe_document`. Use a revisão atual e um operationId exclusivo (até 64 letras ASCII, dígitos, hífens ou sublinhados). O exemplo é o objeto de argumentos da ferramenta `design_jsx`.
+
+```json
+{
+  "projectId": "ID_DO_PROJETO",
+  "author": "Kendrick",
+  "operationId": "notas-01",
+  "baseRevision": 0,
+  "mode": "preview",
+  "chunks": [
+    "<Frame name=\"Notas\" width={390} height={480} layout=\"vertical\" padding={20} gap={18} fill=\"#FFFFFF\">",
+    "<Text width={340}>Conferência"
+  ]
+}
+```
+
+1. Em cada atualização envie todos os trechos acumulados. O app exibe a última prévia recebida para o projeto e a revisão ativos por até 30 segundos. A camada temporária fica fora do histórico e da seleção. Use pageId para indicar outra página e x/y para posicionar o frame na região visível.
+2. Acrescente ao array a string ` fiscal</Text><Button fill="#246147" color="#FFFFFF">Salvar</Button><Avatar width={80} preset="cloud"/></Frame>` e envie novamente com mode igual a commit. O desenho ganha IDs estáveis para essa operação e é salvo em uma revisão. Use cancel para dispensar a prévia. Um conflito exige reler a revisão e revisar as mudanças antes de tentar outra vez.
+3. Para comparar, chame `compare_frames` com projectId, referenceId e actualId de dois quadros do mesmo documento. Use strict.mismatched para contagem estrita, strict.ssim para semelhança estrutural e antialias.aa_pixels para a estimativa de suavização. O limite por quadro é 16 MP e 8192 px por lado.
+
+A raiz é Frame. O subconjunto inclui Frame, Text, Rectangle, Ellipse, Card, Navigation, Button, Input e Avatar. Use valores literais e propriedades de geometria, fill, radius, layout, gap, padding, fontFamily, fontSize, fontWeight, text, color, preset e placeholder. Não são executados scripts JSX. Limites de 64 trechos, 128000 bytes e 512 camadas por chamada. A ponte HTTP só expõe design_jsx quando IMHOTEP_ALLOW_EDITS=1. O MCP local por stdio já permite edição.
+
+Os pacotes portáteis incluem o motor em engine/scripts/design-jsx.js. Em desenvolvimento rode bun install --frozen-lockfile e mantenha Bun no PATH. Os avisos de licença acompanham o pacote em licenses e THIRD_PARTY_NOTICES.md.

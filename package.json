@@ -9,6 +9,7 @@
   },
   "scripts": {
     "semantic": "bun scripts/semantic/export.mjs",
+    "verify:engines": "bun scripts/verify-engines.mjs",
     "verify:semantic": "bun scripts/semantic/contract.mjs && bun run semantic examples/fiscal/notas.imhotep examples/fiscal --write > artifacts-semantic.diff && bun run tsc -p examples/fiscal && bun build examples/fiscal/main.tsx --minify --production --outdir artifacts/fiscal && node scripts/semantic/verify.mjs",
     "start": "bun src/server/index.js",
     "dev": "bun --watch src/server/index.js",
@@ -37,6 +38,10 @@
   },
   "dependencies": {
     "@babel/parser": "7.28.5",
+    "@lezer/common": "1.5.7",
+    "@lezer/javascript": "1.5.8",
+    "acorn": "8.19.2",
+    "entities": "9.0.0",
     "fontkit": "^2.0.4",
     "paper": "^0.12.18",
     "playwright-core": "1.64.1",

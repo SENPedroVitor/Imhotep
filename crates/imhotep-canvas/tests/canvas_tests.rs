@@ -45,6 +45,7 @@ fn camera_snap_hittest_and_vello_scene_generation() {
         StudioMode::Motion,
     ] {
         let props = CanvasProps {
+        preview: None,
             agents: vec![("Kendrick".into(), 120., 80.)],
             document: Arc::clone(&doc),
             layout: Arc::clone(&layout),
@@ -79,6 +80,7 @@ fn vello_scene_draws_avatar_nodes() {
     doc.nodes.push(node);
     let layout = Arc::new(compute_layout(&doc));
     let props = CanvasProps {
+        preview: None,
         agents: Vec::new(),
         document: Arc::new(doc),
         layout,

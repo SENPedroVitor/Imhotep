@@ -185,7 +185,17 @@ try {
       await sharp(strict, { raw: { width, height, channels: 3 } })
         .png()
         .toFile(out + "/" + key + "-exact.png");
+      const { strict: pixelReport, antialias } = JSON.parse(
+        cli("diff", ref, join(out, key + ".png")),
+      );
+      assert.equal(
+        pixelReport.mismatched,
+        exactDifferences,
+        "Desigma e o comparador RGB divergiram",
+      );
       report.push({
+        ssim: pixelReport.ssim,
+        antialiasPixels: antialias.aa_pixels,
         width,
         height,
         ms,

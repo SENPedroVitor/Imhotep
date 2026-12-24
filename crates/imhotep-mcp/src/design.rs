@@ -1,0 +1,167 @@
+use super::*;
+use imhotep_core::{apply_operations, Node};
+use std::process::{Command, Stdio};
+
+pub fn tools() -> [Value; 2] {
+    [
+        json!({"name":"design_jsx","description":"OpenPencil JSX. Send cumulative chunks on every call with same operationId and baseRevision. preview (default) is transient, cancel clears, commit saves one validated revision. Root Frame. Children Frame, Rectangle, Ellipse, Text, Button, Input, Navigation, Card, Avatar. Literal attributes only. Example: <Frame width={390} height={500} layout=\"vertical\"><Text>Hello</Text></Frame>","inputSchema":{"type":"object","required":["projectId","author","operationId","baseRevision"],"properties":{
+          "projectId":{"type":"string"},"author":{"type":"string"},"baseRevision":{"type":"integer"},"operationId":{"type":"string"},"pageId":{"type":"string"},"mode":{"enum":["preview","commit","cancel"]},"chunks":{"type":"array","items":{"type":"string"},"maxItems":64}
+        }}}),
+        json!({"name":"compare_frames","description":"Desigma: compare two PNG renders of frames in this project. Strict pixel counts, SSIM and anti-aliasing estimate.","inputSchema":{"type":"object","required":["projectId","referenceId","actualId"],"properties":{"projectId":{"type":"string"},"referenceId":{"type":"string"},"actualId":{"type":"string"}}}}),
+    ]
+}
+pub fn compare(store: &SqliteStore, args: &Value) -> Result<Value, String> {
+    let record = store
+        .get(args["projectId"].as_str().ok_or("projectId")?)
+        .map_err(|e| e.to_string())?;
+    ok_json(&imhotep_export::compare_frames(
+        &record.document,
+        args["referenceId"].as_str().ok_or("referenceId")?,
+        args["actualId"].as_str().ok_or("actualId")?,
+    )?)
+}
+
+fn parse(chunks: &Value, commit: bool) -> Result<Value, String> {
+    let parts = chunks.as_array().ok_or("chunks obrigatório")?;
+    if parts.len() > 64
+        || parts.iter().any(|v| !v.is_string())
+        || parts
+            .iter()
+            .map(|v| v.as_str().unwrap().len())
+            .sum::<usize>()
+            > 128000
+    {
+        return Err("JSX inválido ou muito longo".into());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let engine = exe.parent().ok_or("Pasta inválida")?.join("engine");
+    let script = engine.join("scripts/design-jsx.js");
+    let (runtime, entry) = if script.is_file() {
+        (
+            engine.join(if cfg!(windows) { "bun.exe" } else { "bun" }),
+            script,
+        )
+    } else {
+        (
+            "bun".into(),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/design-jsx.ts"),
+        )
+    };
+    if !entry.is_file() {
+        return Err("Instale o pacote completo com engine/scripts/design-jsx.js".into());
+    }
+    let mut command = Command::new(runtime);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command
+        .current_dir(entry.parent().unwrap())
+        .arg("--no-env-file")
+        .arg(entry)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Motor JSX: {e}"))?;
+    let sent = child.stdin.take().unwrap().write_all(
+        json!({"chunks":chunks,"commit":commit})
+            .to_string()
+            .as_bytes(),
+    );
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr)
+            .chars()
+            .take(350)
+            .collect());
+    }
+    sent.map_err(|e| e.to_string())?;
+    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+}
+
+pub fn draw(store: &SqliteStore, args: &Value) -> Result<Value, String> {
+    let pid = args["projectId"].as_str().ok_or("projectId")?;
+    let op = args["operationId"].as_str().ok_or("operationId")?;
+    if op.is_empty()
+        || op.len() > 64
+        || !op
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("operationId inválido".into());
+    }
+    let revision = args["baseRevision"].as_i64().ok_or("baseRevision")?;
+    let mode = args["mode"].as_str().unwrap_or("preview");
+    let record = store.get(pid).map_err(|e| e.to_string())?;
+    let preview = |nodes: Value| {
+        publish(
+            store,
+            "jsx",
+            json!({"project":pid,"revision":revision,"op":op,"nodes":nodes,"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64}),
+        )
+    };
+    if mode == "cancel" {
+        preview(Value::Null)?;
+        return ok_json(&"cancelled");
+    }
+    if !matches!(mode, "preview" | "commit") {
+        return Err("Modo inválido".into());
+    }
+    if mode == "preview" && revision != record.revision {
+        return Err("Atualize a revisão antes de desenhar".into());
+    }
+    let page = args["pageId"]
+        .as_str()
+        .or_else(|| record.document.pages.first().map(|p| p.id.as_str()))
+        .ok_or("Página ausente")?;
+    if !record.document.pages.iter().any(|p| p.id == page) {
+        return Err("Página inexistente".into());
+    }
+    let parsed = parse(&args["chunks"], mode == "commit")?;
+    let mut ops = Vec::new();
+    let mut nodes = vec![];
+    for item in parsed["nodes"].as_array().ok_or("Sem camadas")? {
+        let id = |k: &Value| {
+            format!(
+                "jsx-{}-{}",
+                op,
+                k.as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| k.to_string())
+            )
+        };
+        let mut v = item.clone();
+        v["id"] = id(&item["key"]).into();
+        v["pageId"] = page.into();
+        if !item["parent"].is_null() {
+            v["parentId"] = id(&item["parent"]).into()
+        }
+        if v["type"] == "avatar" {
+            let def = avatar_presets()
+                .into_iter()
+                .find(|a| Some(a.id.as_str()) == v["preset"].as_str())
+                .ok_or("Preset desconhecido")?;
+            let mut props = AvatarProps::from_definition(&def);
+            if let Some(fill) = v["fill"].as_str() {
+                props.color = fill.into()
+            }
+            v["avatar"] = json!(props);
+            v["semantic"] = json!({"agent":true});
+        }
+        let node: Node = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        nodes.push(node.clone());
+        ops.push(Operation::CreateNode { node });
+    }
+    if mode == "commit" {
+        let response = mutate_ops(store, args, ops)?;
+        let _ = preview(Value::Null);
+        return Ok(response);
+    }
+    apply_operations(&record.document, &ops).map_err(|e| e.to_string())?;
+    preview(json!(nodes))?;
+    ok_json(
+        &json!({"preview":true,"layers":nodes.len(),"pending":parsed["pending"],"revision":revision}),
+    )
+}

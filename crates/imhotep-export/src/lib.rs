@@ -20,3 +20,51 @@ pub enum ExportError {
 
 pub type ExportResult<T> = Result<T, ExportError>;
 pub mod semantic;
+
+/// Compare independent renders. Keep strict pixel counts separate from AA heuristics.
+pub fn compare_png(a: &[u8], b: &[u8]) -> Result<serde_json::Value, String> {
+    let decode = |data: &[u8]| {
+        let mut reader =
+            image::ImageReader::with_format(std::io::Cursor::new(data), image::ImageFormat::Png);
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(8192);
+        limits.max_image_height = Some(8192);
+        limits.max_alloc = Some(128 * 1024 * 1024);
+        reader.limits(limits);
+        reader
+            .decode()
+            .map(|img| img.into_rgba8())
+            .map_err(|e| e.to_string())
+    };
+    let (a, b) = (decode(a)?, decode(b)?);
+    let perceptual = desigma_diff::compare(&a, &b, &Default::default());
+    let strict = desigma_diff::compare(
+        &a,
+        &b,
+        &desigma_diff::DiffOptions {
+            detect_aa: false,
+            ..Default::default()
+        },
+    );
+    Ok(serde_json::json!({"strict":strict,"antialias":perceptual}))
+}
+
+pub fn compare_frames(
+    doc: &imhotep_core::Document,
+    reference: &str,
+    actual: &str,
+) -> Result<serde_json::Value, String> {
+    let render = |id: &str| {
+        let frame = doc.node(id).ok_or("Frame ausente")?;
+        if frame.node_type != imhotep_core::NodeType::Frame
+            || frame.width > 8192.
+            || frame.height > 8192.
+            || frame.width * frame.height > 16000000.
+        {
+            return Err("Informe frames de até 16 MP e 8192 px por lado".to_owned());
+        }
+        render_png(doc, Some(id)).map_err(|e| e.to_string())
+    };
+
+    compare_png(&render(reference)?, &render(actual)?)
+}

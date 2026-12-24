@@ -125,6 +125,8 @@ enum Message {
     Tick,
     // File / Export / Sync
     SaveImhotepFile,
+    CompareFrames,
+    Compared(String, i64, (String, String), String),
     ExportAsset(&'static str),
     SwitchProject(String),
     NewProject,
@@ -223,6 +225,7 @@ struct StudioApp {
     motion_playing: bool,
     motion_time_ms: f64,
     proto_preview: Option<PrototypeSession>,
+    comparison: Option<(String, i64, (String, String), String)>,
     status: String,
 }
 
@@ -335,6 +338,7 @@ impl StudioApp {
             motion_playing: false,
             motion_time_ms: 0.0,
             proto_preview: None,
+            comparison: None,
             status: "MCP pronto".into(),
         };
         app.sync_inspector();
@@ -964,6 +968,35 @@ impl StudioApp {
                 match save_imhotep(&self.document, &path) {
                     Ok(()) => self.status = format!("Salvo em {}", path.display()),
                     Err(e) => self.status = format!("Erro ao salvar • {e}"),
+                }
+            }
+            Message::CompareFrames => {
+                let Some(pair) = self.frame_pair() else { return Task::none() };
+                let doc = Arc::clone(&self.document);
+                let project = self.project_id.clone();
+                let rev = self.revision;
+                self.comparison = None;
+                self.status = "Comparando quadros…".into();
+                return Task::perform(async move {
+                    let result = match imhotep_export::compare_frames(&doc, &pair.0, &pair.1) {
+                        Ok(report) => format!(
+                            "SSIM   {:.5}\nPixels diferentes   {}\nSuavização estimada   {} px{}",
+                            report["strict"]["ssim"].as_f64().unwrap_or_default(),
+                            report["strict"]["mismatched"],
+                            report["antialias"]["aa_pixels"],
+                            if report["strict"]["size_mismatch"] == true {
+                                "\nOs quadros têm tamanhos diferentes."
+                            } else { "" }
+                        ),
+                        Err(e) => e,
+                    };
+                    (project, rev, pair, result)
+                }, |(p,r,ids,result)| Message::Compared(p,r,ids,result));
+            }
+            Message::Compared(project, rev, ids, result) => {
+                if project == self.project_id && rev == self.revision {
+                    self.status = "Desigma · resultado no inspetor".into();
+                    self.comparison = Some((project, rev, ids, result));
                 }
             }
             Message::ExportAsset(kind) => {
@@ -2080,6 +2113,7 @@ impl StudioApp {
         }
 
         let props = CanvasProps {
+            preview: self.hub.preview(&self.project_id, self.revision),
             agents: self.hub.points(),
             document: Arc::clone(&self.document),
             layout: Arc::clone(&self.layout),
@@ -2516,6 +2550,15 @@ impl StudioApp {
 
     /// Paper-style Right Inspector (276px): airy 1px-divided sections, compact prefix inputs,
     /// live color swatches, Flex direction icon strip, Radius slider, Blending, and Effects.
+    fn frame_pair(&self) -> Option<(String,String)> {
+        if self.selected.len() != 2 { return None; }
+        let mut frames = self.selected.iter().filter(|id| {
+            self.document.node(id).is_some_and(|n| n.node_type == NodeType::Frame)
+        });
+        let (a,b) = (frames.next()?.clone(),frames.next()?.clone());
+        Some(if a < b { (a,b) } else { (b,a) })
+    }
+
     fn view_right_inspector<'a>(&'a self, p: Palette) -> Element<'a, Message> {
         let mut col = Column::new().spacing(12).padding([12, 12]);
 
@@ -2545,6 +2588,16 @@ impl StudioApp {
         match self.mode {
             StudioMode::Design => {
                 if let Some(n) = self.primary_selected() {
+                    if let Some(pair) = self.frame_pair() {
+                        col = col.push(button(text("Comparar quadros").size(13))
+                            .padding([8,14]).style(icon_button_style(p, false))
+                            .on_press(Message::CompareFrames));
+                        if let Some((project, rev, ids, result)) = &self.comparison {
+                            if project == &self.project_id && *rev == self.revision && *ids == pair {
+                                col = col.push(text(result.as_str()).size(12).color(p.text_primary));
+                            }
+                        }
+                    }
                     // Header / Name
                     col = col
                         .push(

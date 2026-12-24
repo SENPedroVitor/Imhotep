@@ -4,11 +4,24 @@
 
 Editor de design para pessoas e agentes. Edite pelo aplicativo nativo, acompanhe pelo navegador ou conecte agentes via MCP. Consulte o [guia do Estúdio](ESTUDIO.md) para importar, automatizar e versionar projetos.
 
+## Motores incorporados do Desigma e do OpenPencil
+
+O Imhotep usa código dos dois projetos no Studio. A interface, o documento e o canvas continuam em Rust com Iced e Vello.
+
+| Origem e autoria | Código incorporado | Onde usar |
+| --- | --- | --- |
+| [Desigma](https://github.com/deepfounder-ai/desigma/tree/f79d7cfb8559869a96b637f69c62e67b3086848e/crates/desigma-diff) · Copyright (c) 2026 Deep Founder and the desigma contributors · [MIT](licenses/Desigma-MIT.txt) | [desigma-diff](vendor/desigma-diff), comparação de pixels, detecção de suavização e SSIM | Selecione dois quadros na aba Design e clique em **Comparar quadros** no inspetor. O inspetor mostra SSIM, pixels diferentes e a estimativa de suavização. Também disponível por MCP e CLI. |
+| [OpenPencil](https://github.com/open-pencil/open-pencil/tree/adb01fe78c116e9e8b61d425e38c6bd8942c66ad/packages/design-jsx/src/streaming) · Copyright (c) 2026 Danila Poyarkov and OpenPencil contributors · [MIT](licenses/OpenPencil-MIT.txt) | [Parser de prévia Design JSX](vendor/open-pencil/streaming) com adaptador do Imhotep | O agente chama `design_jsx` para mostrar camadas no canvas e gravar o desenho completo em uma revisão. O pacote portátil inclui o Bun e o leitor JSX. |
+
+Consulte [proveniência e alterações](THIRD_PARTY_NOTICES.md) e [exemplos para agentes](PONTE.md#desenho-progressivo-e-comparação). A distribuição inclui os avisos em `licenses/`. A integração cobre esses módulos específicos. Não inclui os editores completos, os serviços de nuvem ou as marcas dos projetos.
+
+Para comparar duas imagens, execute `imhotep cli diff referencia.png atual.png`. O JSON separa a diferença estrita de pixels da estimativa de antialiasing. O SSIM mede semelhança estrutural. Para testar as ferramentas, defina `IMHOTEP_BIN` com o caminho absoluto do executável atualizado e rode `bun run verify:engines`. A verificação `bun run verify:semantic` cruza a contagem de pixels das nove capturas opacas com a do Desigma.
+
 O núcleo é headless: documento validado em SQLite, revisão com concorrência otimista, operações transacionais e idempotentes com autoria, renderização SVG/PNG sem navegador e exportação para HTML, React/TSX e Tailwind/TSX.
 
 ## Aplicativo nativo 100% Rust — `iced` + `Vello` (v0.8.0)
 
-O novo **Imhotep Studio** vive no workspace Cargo na raiz (`crates/`) e elimina a dependência de Bun/Sharp/Playwright para uso nativo em **Windows e Linux**:
+O **Imhotep Studio** vive no workspace Cargo na raiz (`crates/`). O editor nativo roda sem Bun. O navegador, a ponte HTTP e a leitura de Design JSX usam o runtime incluído nos pacotes de Windows e Linux.
 
 - **`imhotep-core`**: modelo v1 + extensões estilo Figma (múltiplos fills/gradientes, strokes, sombras/blur, blend modes, máscaras, booleanas 2D via `i_overlay`, editor Bézier/de Casteljau, formas parametrizáveis, prototipagem com variáveis/condições, motion com spring/cubic-bezier, undo/redo, lint WCAG e CRDT `yrs`).
 - **`imhotep-layout`**: motor de Auto Layout (Linha, Coluna, Grid, Wrap, Padding, Gap) com **Taffy**.

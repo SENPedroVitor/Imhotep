@@ -14,6 +14,8 @@ use imhotep_storage::{
 
 #[derive(Subcommand)]
 pub enum CliAction {
+    /// Compara dois PNGs com Desigma (RGB, antialiasing e SSIM)
+    Diff { reference: PathBuf, actual: PathBuf },
     /// Exporta contrato React, avatares e amostras de motion do Rust
     Semantic {
         file: PathBuf,
@@ -116,6 +118,10 @@ pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error:
                 None => doc,
             };
             println!("{}", imhotep_export::semantic::bundle(&doc)?);
+        }
+        CliAction::Diff { reference, actual } => {
+            let report = imhotep_export::compare_png(&fs::read(reference)?, &fs::read(actual)?)?;
+            println!("{report}");
         }
         CliAction::Projects => {
             println!("{}", serde_json::to_string_pretty(&store.list()?)?);

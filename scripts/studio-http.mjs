@@ -30,11 +30,14 @@ const allowed = new Set([
   "get_design_system",
   "design_skills",
   "render_frame",
+  "compare_frames",
   "lint_design",
   "get_revision_history",
   "agent_cursor",
   "search_pinterest",
-  ...(write ? ["create_project", "create_screen", "apply_patch"] : []),
+  ...(write
+    ? ["create_project", "create_screen", "apply_patch", "design_jsx"]
+    : []),
 ]);
 const error = (id, message) =>
   Response.json({ id, jsonrpc: "2.0", error: { code: -32600, message } });

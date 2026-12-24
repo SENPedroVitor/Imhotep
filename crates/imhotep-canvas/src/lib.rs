@@ -14,9 +14,17 @@ use imhotep_layout::ComputedRect;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+/// Non-interactive design layer. Previews never participate in hit testing or undo.
+#[derive(Debug)]
+pub struct DesignPreview {
+    pub document: Document,
+    pub layout: HashMap<String, ComputedRect>,
+}
+
 /// Snapshot of editor state passed into the GPU Vello canvas each frame.
 #[derive(Debug, Clone)]
 pub struct CanvasProps {
+    pub preview: Option<Arc<DesignPreview>>,
     pub agents:Vec<(String,f64,f64)>,
     pub document: Arc<Document>,
     pub layout: Arc<HashMap<String, ComputedRect>>,

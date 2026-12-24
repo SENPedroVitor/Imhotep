@@ -18,6 +18,8 @@ for (const name of [
   });
 }
 for (const name of [
+  "licenses",
+  "THIRD_PARTY_NOTICES.md",
   "integrations/studio",
   ".agents/plugins",
   "examples/vinyl-sundays.imhotep",
@@ -37,3 +39,13 @@ for (const [file, name] of [
   await copyFile(file, path);
   if (!win) await chmod(path, 0o755);
 }
+
+const result = await Bun.build({
+  entrypoints: ["scripts/design-jsx.ts"],
+  target: "bun",
+  outdir: join(dest, "engine", "scripts"),
+  naming: "design-jsx.js",
+  minify: true,
+});
+if (!result.success)
+  throw new AggregateError(result.logs, "Falha ao empacotar o motor JSX");

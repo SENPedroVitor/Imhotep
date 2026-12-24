@@ -161,6 +161,22 @@ pub fn build_vello_scene(
         }
     }
 
+    if let Some(preview) = &props.preview {
+        for root in preview.document.nodes.iter().filter(|n| {
+            n.parent_id.is_none() && n.page_id.as_ref() == Some(&props.active_page)
+        }) {
+            draw_node_recursive(
+                &mut scene, &preview.document, root, &preview.layout,
+                &HashMap::new(), props.agent_state, world_to_phys,
+            );
+            let (sx, sy) = cam.world_to_screen(root.x, root.y);
+            draw_simple_text(
+                &mut scene, "Kendrick · prévia JSX", 12., 700, "Inter", selection_color(255),
+                dpr * Affine::translate((sx, sy - 20.)), 220.,
+            );
+        }
+    }
+
     // 5. Prototype Mode noodle wires
     if props.mode == StudioMode::Prototype {
         draw_prototype_wires(&mut scene, props, overlay, world_to_phys);

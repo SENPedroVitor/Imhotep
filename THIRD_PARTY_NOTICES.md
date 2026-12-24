@@ -1,5 +1,12 @@
 # Recursos de terceiros
 
+## Desigma e OpenPencil
+
+- **Desigma** — Copyright (c) 2026 Deep Founder and the desigma contributors. Código da [revisão f79d7cf](https://github.com/deepfounder-ai/desigma/tree/f79d7cfb8559869a96b637f69c62e67b3086848e/crates/desigma-diff). Escolhemos a opção MIT da licença dupla MIT OR Apache-2.0. O Imhotep incorpora lib.rs e suite.rs sem alterações em `vendor/desigma-diff/src`, com manifesto local e integração própria no Studio. O executável original do Desigma não é distribuído. [Licença integral](licenses/Desigma-MIT.txt).
+- **OpenPencil** — Copyright (c) 2026 Danila Poyarkov and OpenPencil contributors. Parser de Design JSX da [revisão adb01fe](https://github.com/open-pencil/open-pencil/tree/adb01fe78c116e9e8b61d425e38c6bd8942c66ad/packages/design-jsx/src/streaming), sob MIT. Em `vendor/open-pencil/streaming`, index.ts e literals.ts são originais. Em projection.ts os imports da árvore, do catálogo e de appendAll foram direcionados ao adaptador local. O código do servidor Cloud não foi incluído. [Licença integral](licenses/OpenPencil-MIT.txt).
+- O pacote de Design JSX inclui [avisos e licenças de Lezer, Acorn e entities](licenses/JSX-dependencies.txt). Preserve este arquivo e a pasta licenses ao redistribuir os pacotes.
+
+
 O catálogo em `public/icons.js` contém ícones do pacote Lucide. Licença original:
 
 ```text

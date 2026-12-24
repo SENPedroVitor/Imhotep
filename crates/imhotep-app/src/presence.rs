@@ -26,6 +26,8 @@ pub(super) struct Presence {
 
 fn action(tool: &str) -> (&'static str, &'static str) {
     match tool {
+        "design_jsx" => ("Desenhando JSX…", "JSX processado"),
+        "compare_frames" => ("Comparando frames…", "Comparação concluída"),
         "render_frame" => ("Renderizando PNG…", "PNG renderizado"),
         "apply_patch" => ("Ajustando layout…", "Layout atualizado"),
         "create_screen" => ("Criando tela…", "Tela criada"),

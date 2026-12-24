@@ -37,7 +37,7 @@ figure{position:relative;max-width:100%;margin:18px auto}img{width:100%;display:
 const data=${JSON.stringify(images)},el=id=>document.getElementById(id);
 function show(){
  const r=data.find(r=>r.width==el("size").value&&r.ms==el("time").value),v=el("view").value,split=v==="split";
- el("stats").innerHTML=[["Camadas alinhadas",(r.boxes-r.geometryMismatches)+" / "+r.boxes],["Diferença acima de 32",r.changedPercent+"%"],["Pixels RGB idênticos",r.exactMatchPercent+"%"],["Pixels distintos",r.exactDifferences]].map(([label,n])=>"<div>"+label+"<strong>"+n+"</strong></div>").join("");
+ el("stats").innerHTML=[["Camadas alinhadas",(r.boxes-r.geometryMismatches)+" / "+r.boxes],["Diferença acima de 32",r.changedPercent+"%"],["Pixels RGB idênticos",r.exactMatchPercent+"%"],["Pixels distintos",r.exactDifferences],["SSIM · Desigma",r.ssim.toFixed(6)],["Suavização estimada",r.antialiasPixels]].map(([label,n])=>"<div>"+label+"<strong>"+n+"</strong></div>").join("");
  el("note").textContent=split?"Arraste para comparar Rust à esquerda e React à direita.":v==="delta"||v==="exact"?"Vermelho indica os pixels divergentes pelo critério escolhido.":"Render independente de "+r.width+" × "+r.height+" px.";
  el("back").src=split?r.web:r[v];el("front").src=r.native;el("slider").hidden=!split;el("front").style.display=split?"block":"none";document.querySelector("figure").style.width=r.width+"px";
  el("front").style.clipPath="inset(0 "+(100-el("slider").value)+"% 0 0)";
