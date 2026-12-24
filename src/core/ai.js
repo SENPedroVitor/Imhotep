@@ -166,7 +166,8 @@ const linesFor = (text, fontSize, width) =>
 
 // spec: {name, width, height, background, padding, gap, elements:[{kind, text, height, fill, color, fontSize}]}
 // kinds: heading | text | button | input | card | image | divider | spacer
-export function buildScreen(spec, doc) {
+export function buildScreen(spec, doc, depth = 0) {
+  if (depth > 20) throw Error("Limite de aninhamento excedido");
   if (!spec || typeof spec !== "object") throw new Error("Spec inválida");
   const tokens = [...(doc?.tokens || [])];
   for (const token of spec.tokens ?? []) {
@@ -292,6 +293,66 @@ export function buildScreen(spec, doc) {
       color: resolve(el.color, "color", labelBindings, "fill"),
       fontSize: resolve(el.fontSize, "number", labelBindings, "fontSize"),
     };
+    const children = el.children ?? el.elements;
+    if (children != null) {
+      const layout = el.layout ?? (kind === "row" ? "horizontal" : "vertical");
+      if (
+        !["horizontal", "vertical", "grid"].includes(layout) ||
+        !Array.isArray(children) ||
+        !children.length
+      )
+        throw Error("Layout aninhado inválido");
+      const bindings = {};
+      const pad = resolve(el.padding, "number", bindings, "padding") ?? 0;
+      const spacing = resolve(el.gap, "number", bindings, "gap") ?? 8;
+      const inner = contentW - 2 * pad;
+      const column =
+        layout === "horizontal"
+          ? (inner - spacing * (children.length - 1)) / children.length
+          : inner;
+      if (column <= 0) throw Error("Largura insuficiente para as colunas");
+      const nested = buildScreen(
+        {
+          name: el.name || kind,
+          width: column + 2 * pad,
+          padding: pad,
+          gap: spacing,
+          background: el.fill,
+          elements: children,
+        },
+        { tokens, nodes: doc?.nodes || [] },
+        depth + 1,
+      );
+      const [root, ...rest] = nested.operations;
+      const sizes = rest.flatMap((op) =>
+        op.node?.parentId === nested.frameId
+          ? [op.node.height]
+          : op.type === "instantiate_component" &&
+              op.parentId === nested.frameId
+            ? [doc.nodes.find((n) => n.id === op.componentId).height]
+            : [],
+      );
+      const height =
+        el.height ??
+        (layout === "horizontal"
+          ? Math.max(1, ...sizes) + 2 * pad
+          : nested.contentHeight);
+      push({
+        ...root.node,
+        x: padding,
+        y: cursor,
+        width: contentW,
+        height,
+        layout,
+        padding: pad,
+        gap: spacing,
+        fill: el.fill,
+        tokenBindings: { ...bindings, ...box },
+      });
+      operations.push(...rest);
+      cursor += height + gap;
+      return;
+    }
     if (kind === "spacer") {
       cursor += el.height ?? gap;
       return;

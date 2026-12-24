@@ -1,22 +1,38 @@
-import { copyFile, cp, mkdir, chmod, access } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import {
+  copyFile,
+  stat,
+  readdir,
+  mkdir,
+  chmod,
+  access,
+} from "node:fs/promises";
+import { join, resolve, dirname } from "node:path";
 const [bin, out, runtime = process.execPath] = process.argv.slice(2);
 if (!bin || !out) throw Error("Informe executável e pasta de destino");
 const win = bin.toLowerCase().endsWith(".exe");
 const dest = resolve(out);
 await access(bin);
 await mkdir(dest, { recursive: true });
+// Bun cp may skip files when reusing a staging directory.
+async function syncTree(src, target) {
+  if ((await stat(src)).isDirectory()) {
+    for (const entry of await readdir(src))
+      await syncTree(join(src, entry), join(target, entry));
+  } else {
+    await mkdir(dirname(target), { recursive: true });
+    await copyFile(src, target);
+  }
+}
 for (const name of [
   "scripts/browser.mjs",
   "scripts/native-browser.mjs",
   "scripts/studio-http.mjs",
+  "scripts/bridge-auth.mjs",
+  "node_modules/jose",
   "scripts/update.mjs",
   "node_modules/playwright-core",
 ]) {
-  await cp(name, join(dest, "engine", name), {
-    recursive: true,
-    dereference: true,
-  });
+  await syncTree(name, join(dest, "engine", name));
 }
 for (const name of [
   "licenses",
@@ -30,7 +46,7 @@ for (const name of [
   "public/fonts/Newsreader-LICENSE.txt",
   "PONTE.md",
 ]) {
-  await cp(name, join(dest, name), { recursive: true });
+  await syncTree(name, join(dest, name));
 }
 for (const [file, name] of [
   [bin, win ? "Imhotep.exe" : "imhotep"],

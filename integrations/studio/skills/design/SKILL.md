@@ -10,3 +10,7 @@ Para desenhar ao vivo com OpenPencil, use design_jsx em mode preview com chunks 
 
 ### Colaboração por campos
 Use `collab_state` com projectId. Aplique update (base64, Yjs v1) a um Y.Doc novo, capture o vetor de estado e edite chaves existentes do mapa fields no formato nodeId:property, com valores JSON.stringify. Envie os deltas v1 em updates para `collab_merge` com projectId, baseRevision, operationId e author. Releia o estado após cada lote ou conflito. Use apply_patch para alterações estruturais.
+
+### Desenhar na janela aberta
+
+Quando o usuário pedir uma tela no aplicativo, chame get_active_canvas primeiro. Se o editor não responder ou editorOpen for falso, peça para abrir um canvas na instalação conectada. Nunca escolha o primeiro projeto por conveniência. Copie sessionId, projectId, pageId e baseRevision para draw_on_canvas. Informe author, operationId exclusivo e jsx com um Frame raiz. Omita x e y para posicionar ao lado dos quadros. Defina width e height de Text para acomodar quebras. Em caso de falha de transporte repita a mesma operação com os mesmos argumentos. Em conflito consulte o estado novamente. Se saved for verdadeiro e editorConfirmed falso, informe que a gravação ficou sem confirmação visual e consulte o canvas de novo. Não duplique o quadro. Confira render_frame com projectId e frameId e revise a imagem antes de concluir.

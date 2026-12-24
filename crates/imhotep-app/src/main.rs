@@ -26,6 +26,13 @@ struct Args {
 enum Command {
     /// Inicia o servidor MCP stdio nativo em Rust (compatível com Claude Code, Codex, Antigravity)
     Mcp,
+    /// Inicia a ponte MCP HTTP local autenticada.
+    Bridge,
+    /// Abre Codex com o MCP desta instalação apenas nesta sessão.
+    Codex {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Comandos headless de linha de comando (projects, describe, lint, render, export, import, backup)
     Cli {
         #[command(subcommand)]
@@ -58,6 +65,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = resolve_data_dir(args.data_dir);
 
     match args.command {
+        Some(Command::Bridge) => {
+            let exe = std::env::current_exe()?;
+            let engine = exe.parent().ok_or("Diretório ausente")?.join("engine");
+            let script = engine.join("scripts/studio-http.mjs");
+            let (runtime, script) = if script.exists() {
+                (
+                    engine.join(if cfg!(windows) { "bun.exe" } else { "bun" }),
+                    script,
+                )
+            } else {
+                (
+                    PathBuf::from("bun"),
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/studio-http.mjs"),
+                )
+            };
+            let mut cmd = std::process::Command::new(runtime);
+            cmd.arg("--no-env-file")
+                .arg(script)
+                .arg(exe)
+                .env("IMHOTEP_DATA_DIR", data_dir);
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                return Err(cmd.exec().into());
+            }
+            #[cfg(not(unix))]
+            if !cmd.status()?.success() {
+                return Err("A ponte HTTP foi encerrada com erro".into());
+            }
+        }
+        Some(Command::Codex { args }) => {
+            std::fs::create_dir_all(&data_dir)?;
+            let exe = std::env::current_exe()?;
+            let server_args = serde_json::json!(["--data-dir", data_dir.canonicalize()?, "mcp"]);
+            let status = std::process::Command::new("codex")
+                .arg("-c")
+                .arg(format!(
+                    "mcp_servers.imhotep.command={}",
+                    serde_json::json!(exe)
+                ))
+                .arg("-c")
+                .arg(format!("mcp_servers.imhotep.args={server_args}"))
+                .arg("-c")
+                .arg("mcp_servers.imhotep.enabled=true")
+                .args(args)
+                .status()?;
+            if !status.success() {
+                return Err("Falha ao executar Codex".into());
+            }
+        }
         Some(Command::Mcp) => {
             imhotep_mcp::run_stdio_server(&data_dir)?;
         }

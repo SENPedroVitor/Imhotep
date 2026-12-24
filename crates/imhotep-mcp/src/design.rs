@@ -177,6 +177,22 @@ pub fn draw(store: &SqliteStore, args: &Value) -> Result<Value, String> {
         let mut v = item.clone();
         v["id"] = id(&item["key"]).into();
         v["pageId"] = page.into();
+        if item["parent"].is_null() && item["autoPosition"] == true {
+            // Position against the original snapshot so a retry has the same fingerprint.
+            let base = store.snapshot(pid, revision).map_err(|e| e.to_string())?;
+            let right = base
+                .nodes
+                .iter()
+                .filter(|n| {
+                    n.parent_id.is_none() && n.page_id.as_deref().unwrap_or("page-1") == page
+                })
+                .map(|n| n.x + n.width + 64.)
+                .fold(0_f64, f64::max);
+            v["x"] = json!(right);
+        }
+        v.as_object_mut()
+            .ok_or("Camada inválida")?
+            .remove("autoPosition");
         if !item["parent"].is_null() {
             v["parentId"] = id(&item["parent"]).into()
         }
@@ -199,6 +215,17 @@ pub fn draw(store: &SqliteStore, args: &Value) -> Result<Value, String> {
     if mode == "commit" {
         let response = mutate_ops(store, args, ops)?;
         let _ = preview(Value::Null);
+        if args["liveReceipt"] == true {
+            let value: Value = serde_json::from_str(
+                response["content"][0]["text"]
+                    .as_str()
+                    .ok_or("Recibo inválido")?,
+            )
+            .map_err(|e| e.to_string())?;
+            return ok_json(
+                &json!({"revision":value["revision"],"replayed":value["replayed"],"frameId":nodes.first().map(|n|&n.id)}),
+            );
+        }
         return Ok(response);
     }
     apply_operations(&record.document, &ops).map_err(|e| e.to_string())?;

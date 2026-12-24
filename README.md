@@ -1,5 +1,9 @@
 # Imhotep
 
+## Desenhe pelo seu agente
+
+Abra o canvas e rode `.\Imhotep.exe codex` no Windows ou `./imhotep codex` no Linux. Peça ao agente para usar `get_active_canvas`, `draw_on_canvas` e `render_frame`. O editor seleciona o quadro criado e confirma a revisão. Veja [Codex, SDK e conexão entre máquinas](PONTE.md#agente-externo-no-canvas-aberto) e [OAuth para ChatGPT](PONTE.md#conexão-oauth-para-chatgpt).
+
 [Guia do Studio, navegador, skills e conexões MCP](PONTE.md). Para gerar um pacote portátil no sistema de destino, use `bun install --frozen-lockfile`, `cargo build --locked --release --bin imhotep` e `bun scripts/package-studio.mjs target/release/imhotep artifacts/studio`. No Windows acrescente .exe ao caminho do binário. O navegador e o adaptador HTTP usam o Bun empacotado.
 
 Editor de design para pessoas e agentes. Edite pelo aplicativo nativo, acompanhe pelo navegador ou conecte agentes via MCP. Consulte o [guia do Estúdio](ESTUDIO.md) para importar, automatizar e versionar projetos.

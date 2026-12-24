@@ -654,6 +654,14 @@ fn default_gap() -> f64 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenElementSpec {
+    #[serde(default, alias = "children", skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<ScreenElementSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
@@ -753,6 +761,78 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
         }
 
         let kind = el.kind.as_deref().unwrap_or("text");
+        if !el.elements.is_empty() {
+            let layout = el.layout.unwrap_or(if kind == "row" {
+                LayoutMode::Horizontal
+            } else {
+                LayoutMode::Vertical
+            });
+            let pad = el.padding.unwrap_or(0.);
+            let gap = el.gap.unwrap_or(8.);
+            let width = if layout == LayoutMode::Horizontal {
+                2. * pad
+                    + (content_w - 2. * pad - gap * (el.elements.len() - 1) as f64)
+                        / el.elements.len() as f64
+            } else {
+                content_w
+            };
+            if width <= 2. * pad {
+                return Err(CoreError::bad_request(
+                    "Largura insuficiente para as colunas",
+                ));
+            }
+            let nested = ScreenSpec {
+                name: el.name.clone().unwrap_or_else(|| kind.into()),
+                width,
+                height: el.height.unwrap_or(120.),
+                background: el.fill.clone(),
+                padding: pad,
+                gap,
+                tokens: vec![],
+                elements: el.elements.clone(),
+            };
+            let (root, mut group) = build_screen(&nested, doc)?;
+            let heights: Vec<f64> = group
+                .iter()
+                .filter_map(|op| match op {
+                    Operation::CreateNode { node } if node.parent_id.as_ref() == Some(&root) => {
+                        Some(node.height)
+                    }
+                    Operation::InstantiateComponent { component_id, .. } => {
+                        doc.node(component_id).map(|n| n.height)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let h = el
+                .height
+                .unwrap_or(
+                    2. * pad
+                        + if layout == LayoutMode::Horizontal {
+                            heights.iter().copied().fold(1., f64::max)
+                        } else {
+                            heights.iter().sum::<f64>()
+                                + gap * heights.len().saturating_sub(1) as f64
+                        },
+                )
+                .max(1.);
+            if let Some(Operation::CreateNode { node }) = group.first_mut() {
+                node.parent_id = Some(frame_id.clone());
+                node.x = spec.padding;
+                node.y = y;
+                node.width = content_w;
+                node.height = h;
+                node.layout = Some(layout);
+                node.radius = None;
+                node.component_main = el.component;
+                if el.fill.is_none() {
+                    node.fill = None
+                }
+            }
+            ops.extend(group);
+            y += h + spec.gap;
+            continue;
+        }
         match kind {
             "heading" | "text" => {
                 let fs = el

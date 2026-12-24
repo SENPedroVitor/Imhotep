@@ -26,6 +26,42 @@ function call(name, args, fail = false) {
   if (!fail) return JSON.parse(text);
 }
 try {
+  const nestedProject = call("create_project", { name: "Layouts" });
+  const nested = call("create_screen", {
+    projectId: nestedProject.id,
+    baseRevision: nestedProject.revision,
+    author: "Teste",
+    operationId: "nested",
+    spec: {
+      name: "Resumo",
+      elements: [
+        {
+          kind: "column",
+          children: [
+            {
+              kind: "row",
+              gap: 10,
+              children: [
+                { kind: "text", text: "A" },
+                { kind: "button", text: "B" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const row = nested.document.nodes.find(
+    (n) => n.layout === "horizontal" && n.name === "row",
+  );
+  assert.equal(
+    nested.document.nodes.filter((n) => n.parentId === row.id).length,
+    2,
+  );
+  assert.equal(
+    nested.document.nodes.find((n) => n.id === row.parentId).layout,
+    "vertical",
+  );
   const { id, revision } = call("create_project", { name: "Engines" });
   const args = {
     projectId: id,

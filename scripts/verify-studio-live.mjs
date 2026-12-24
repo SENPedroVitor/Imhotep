@@ -50,6 +50,7 @@ try {
   assert(project.document.nodes.some((n) => n.text === "Dinâmico"));
   const token = randomUUID();
   const bridge = worker("studio-http", {
+    IMHOTEP_ALLOW_EDITS: "0",
     IMHOTEP_DATA_DIR: dir,
     IMHOTEP_PORT: "0",
     IMHOTEP_BRIDGE_TOKEN: token,
@@ -57,6 +58,43 @@ try {
   const url = await bridge();
   const headers = { Authorization: "Bearer " + token };
   assert.equal((await fetch(url)).status, 401);
+  const list = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ id: 81, jsonrpc: "2.0", method: "tools/list" }),
+  }).then((r) => r.json());
+  assert(list.result.tools.some((t) => t.name === "get_active_canvas"));
+  assert(!list.result.tools.some((t) => t.name === "draw_on_canvas"));
+  const blocked = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      id: 82,
+      jsonrpc: "2.0",
+      method: "tools/call",
+      params: { name: "draw_on_canvas", arguments: {} },
+    }),
+  }).then((r) => r.json());
+  assert(blocked.error);
+  const oauth = worker("studio-http", {
+    IMHOTEP_DATA_DIR: dir,
+    IMHOTEP_PORT: "0",
+    IMHOTEP_RESOURCE: "https://studio.example/mcp",
+    IMHOTEP_ISSUER: "https://issuer.example",
+    IMHOTEP_JWKS: "https://issuer.example/keys",
+    IMHOTEP_SUBJECT: "test",
+    IMHOTEP_BRIDGE_TOKEN: token,
+  });
+  const endpoint = await oauth();
+  const unauth = await fetch(endpoint, { headers });
+  assert.equal(unauth.status, 401);
+  assert(
+    unauth.headers.get("WWW-Authenticate").includes("oauth-protected-resource"),
+  );
+  const metadata = await fetch(
+    new URL("/.well-known/oauth-protected-resource/mcp", endpoint),
+  ).then((r) => r.json());
+  assert.equal(metadata.resource, "https://studio.example/mcp");
   const socket = new WebSocket(
     url.replace("http:", "ws:").replace("/mcp", "/rooms/" + project.id),
     { headers },

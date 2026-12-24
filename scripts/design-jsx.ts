@@ -103,6 +103,7 @@ export function project({
       parent,
       type: kind,
       name,
+      autoPosition: parent == null && p.x == null && p.y == null,
       x: p.x ?? 0,
       y: p.y ?? 0,
       width: p.width ?? (parent == null ? 390 : 240),

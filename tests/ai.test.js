@@ -38,8 +38,31 @@ test("lint aponta contraste baixo e nó fora do pai", () => {
     schemaVersion: 1,
     name: "Ruim",
     nodes: [
-      { id: "f1", type: "frame", name: "Tela", x: 0, y: 0, width: 200, height: 200, fill: "#FFFFFF" },
-      { id: "t1", type: "text", name: "Aviso", parentId: "f1", x: 180, y: 10, width: 80, height: 20, fill: "#CCCCCC", text: "oi", fontSize: 14, fontFamily: "Inter", fontWeight: 400 },
+      {
+        id: "f1",
+        type: "frame",
+        name: "Tela",
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 200,
+        fill: "#FFFFFF",
+      },
+      {
+        id: "t1",
+        type: "text",
+        name: "Aviso",
+        parentId: "f1",
+        x: 180,
+        y: 10,
+        width: 80,
+        height: 20,
+        fill: "#CCCCCC",
+        text: "oi",
+        fontSize: 14,
+        fontFamily: "Inter",
+        fontWeight: 400,
+      },
     ],
   };
   const lint = lintDesign(doc);
@@ -58,6 +81,41 @@ test("servidor é ai-only: raiz JSON e nenhuma interface humana servida", async 
   const base = `http://127.0.0.1:${app.port}`;
   const root = await (await fetch(`${base}/`)).json();
   assert.equal(root.mode, "ai-only");
-  for (const path of ["/app.js", "/workbench.js", "/interface.css", "/index.html"])
+  for (const path of [
+    "/app.js",
+    "/workbench.js",
+    "/interface.css",
+    "/index.html",
+  ])
     assert.equal((await fetch(`${base}${path}`)).status, 404, path);
+});
+
+test("create_screen preserva colunas e linhas aninhadas", () => {
+  const doc = { schemaVersion: 1, name: "Teste", nodes: [] };
+  const { operations } = buildScreen(
+    {
+      name: "Painel",
+      elements: [
+        {
+          kind: "column",
+          children: [
+            {
+              kind: "row",
+              gap: 10,
+              elements: [
+                { kind: "text", text: "A" },
+                { kind: "button", text: "B" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    doc,
+  );
+  const { nodes } = applyOperations(doc, operations);
+  const row = nodes.find((n) => n.layout === "horizontal");
+  assert.equal(nodes.find((n) => n.id === row.parentId).layout, "vertical");
+  assert.equal(nodes.filter((n) => n.parentId === row.id).length, 2);
+  assert(nodes.some((n) => n.text === "B"));
 });

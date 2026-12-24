@@ -1,10 +1,23 @@
 import { sample } from "./fig-sample.mjs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 const bin = resolve(process.argv[2]);
+for (const file of [
+  "studio-http.mjs",
+  "bridge-auth.mjs",
+  "native-browser.mjs",
+  "browser.mjs",
+  "update.mjs",
+]) {
+  assert.equal(
+    await Bun.file(join(dirname(bin), "engine", "scripts", file)).text(),
+    await Bun.file(join(import.meta.dir, file)).text(),
+    "Script desatualizado: " + file,
+  );
+}
 const dir = await mkdtemp(join(tmpdir(), "imhotep-portable-"));
 try {
   for (const [name, data, label] of [

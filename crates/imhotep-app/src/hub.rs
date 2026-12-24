@@ -41,6 +41,7 @@ struct Draft {
 }
 
 pub(super) struct Hub {
+    session: String,
     pub imported: Option<String>,
     draft: Option<Draft>,
     update_status: String,
@@ -168,14 +169,27 @@ fn command_args(data: &Path) -> Vec<String> {
     ]
 }
 fn configure(which: String, data: PathBuf) -> String {
-    if which == "codex"
-        && Command::new("codex")
-            .args(["mcp", "get", "imhotep"])
+    if which == "codex" {
+        let args = command_args(&data);
+        let servers = Command::new("codex")
+            .args(["mcp", "list", "--json"])
             .output()
-            .is_ok_and(|r| r.status.success())
-    {
-        return "O Codex já tem um servidor imhotep. Confira o caminho com codex mcp get imhotep."
-            .into();
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| serde_json::from_slice::<Vec<Value>>(&o.stdout).ok());
+        let Some(servers) = servers else {
+            return "Não foi possível conferir os servidores. Tente imhotep codex no terminal."
+                .into();
+        };
+        if let Some(server) = servers.iter().find(|v| v["name"] == "imhotep") {
+            if server["enabled"] == true
+                && server["transport"]["command"] == args[0]
+                && server["transport"]["args"] == json!(&args[1..])
+            {
+                return "O Codex já está configurado para esta instalação e pasta de dados.".into();
+            }
+            return "Outra configuração foi preservada. Execute imhotep codex para usar esta instalação na sessão.".into();
+        }
     }
     let mut cmd = Command::new(&which);
     if which == "codex" {
@@ -222,6 +236,7 @@ impl Hub {
             update_status: String::new(),
             updates: data.join("auto-download").is_file(),
             screen: 1,
+            session: new_id(),
             previews: HashMap::new(),
             address: String::new(),
             input: String::new(),
@@ -347,7 +362,7 @@ impl StudioApp {
             };
             if !matches!(
                 kind,
-                "jsx" | "activity" | "cursor" | "hello" | "pins" | "reply"
+                "probe" | "answer" | "jsx" | "activity" | "cursor" | "hello" | "pins" | "reply"
             ) || id.len() != 36
                 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
             {
@@ -363,6 +378,7 @@ impl StudioApp {
             if age
                 > match kind {
                     "jsx" => 30,
+                    "probe" | "answer" => 4,
                     "activity" => 5,
                     "pins" => 23,
                     "cursor" => 5,
@@ -371,6 +387,59 @@ impl StudioApp {
                 }
             {
                 let _ = fs::remove_file(path);
+                continue;
+            }
+            if kind == "probe" {
+                let Ok(bytes) = fs::read(&path) else { continue };
+                let Ok(req) = serde_json::from_slice::<Value>(&bytes) else {
+                    continue;
+                };
+                if !req["sessionId"].is_null() && req["sessionId"] != h.session {
+                    continue;
+                }
+                let open = h.screen == 0;
+                let target = open
+                    && req["projectId"] == self.project_id
+                    && req["pageId"] == self.active_page
+                    && req["sessionId"] == h.session;
+                if target && req["revision"].as_i64().is_some_and(|r| r > self.revision) {
+                    continue;
+                }
+                if fs::remove_file(&path).is_err() {
+                    continue;
+                }
+                let mut confirmed = false;
+                if target {
+                    if let Some(frame) = req["frameId"].as_str() {
+                        if self.document.node(frame).is_some_and(|n| {
+                            n.page_id.as_ref() == Some(&self.active_page)
+                                && n.node_type == NodeType::Frame
+                        }) {
+                            if let Some(r) = self.layout.get(frame) {
+                                self.camera
+                                    .fit_bounds(r.x, r.y, r.right(), r.bottom(), 760., 580.);
+                                self.selected.clear();
+                                self.selected.insert(frame.to_owned());
+                                confirmed = true;
+                            }
+                        }
+                    }
+                }
+                let reply = if open {
+                    json!({"editorOpen":true,"sessionId":h.session,"projectId":self.project_id,"name":self.document.name,"pageId":self.active_page,"baseRevision":self.revision,"selection":self.selected,"confirmed":confirmed})
+                } else {
+                    json!({"editorOpen":false,"hint":"Abra um canvas no editor"})
+                };
+                let tmp = dir.join(format!("answer-{id}.tmp"));
+                let _ = fs::write(&tmp, reply.to_string())
+                    .and_then(|_| fs::rename(tmp, dir.join(format!("answer-{id}.json"))));
+                if confirmed {
+                    self.sync_inspector();
+                    return;
+                }
+                continue;
+            }
+            if kind == "answer" {
                 continue;
             }
             if kind == "reply" || kind == "pins" && h.busy {

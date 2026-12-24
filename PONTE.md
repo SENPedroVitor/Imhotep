@@ -125,3 +125,38 @@ Com a ponte HTTP em execução, abra `ws://127.0.0.1:4874/rooms/ID_DO_PROJETO` u
 ### Atualizações portáteis
 
 Em **Agentes**, ative **Baixar atualizações ao iniciar** para consultar a última release estável pública do GitHub. É necessário publicar uma release vX.Y.Z com o pacote da plataforma e digest SHA-256 fornecido pelo GitHub. Artefatos de workflow por si só não entram no canal. O app valida tamanho e hash antes de salvar em data/updates. Para instalar, extraia em uma pasta nova e abra o novo executável com --data-dir apontando para a pasta de dados anterior. O download é opcional e não substitui arquivos do editor aberto.
+
+## Agente externo no canvas aberto
+
+Abra um canvas na janela do Imhotep. É possível usar o editor sem o chat do Kendrick e sem configurar uma API no Imhotep.
+
+- No Windows, execute `.\Imhotep.exe codex` na pasta extraída. No Linux, use `./imhotep codex`. Isso abre o Codex CLI com o servidor da instalação atual por stdio só nesta sessão. Para usar um diretório de dados específico, coloque `--data-dir CAMINHO` antes de `codex` e use a mesma opção ao abrir o editor.
+- Para registro persistente, use Agentes no editor e reinicie a sessão do Codex que lê esse perfil. O comando `codex mcp list` permite conferir o caminho. O Imhotep preserva uma configuração anterior divergente. Registrar no Codex local não registra um app no ChatGPT na nuvem.
+- Na VM, use o transporte SSH descrito acima para executar o MCP no computador do editor, ou a ponte HTTPS abaixo. Um servidor iniciado com um banco SQLite na VM grava na VM.
+
+Experimente pedir “No Imhotep, consulte o canvas ativo e crie nele uma tela fiscal. Confirme que a janela carregou o quadro, renderize e revise o PNG.”
+
+1. `get_active_canvas` consulta a janela em execução. Se a galeria estiver aberta, abra o projeto desejado. Se houver várias janelas, confira o nome do projeto e use somente uma janela por pasta de dados.
+2. Envie `draw_on_canvas` com sessionId, projectId, pageId e baseRevision da resposta, um operationId único, author e jsx. Use um Frame raiz. Omitir x e y posiciona o novo quadro à direita dos existentes. A gravação usa a revisão informada. Para retomar após uma falha de transporte repita os mesmos argumentos, incluindo o mesmo operationId.
+3. `saved` confirma persistência. `editorConfirmed` confirma que o editor carregou a revisão, selecionou a camada e posicionou a câmera. Não atesta que a janela está em primeiro plano. Se o usuário trocar de página durante o processo, o desenho pode estar salvo sem confirmação. Consulte o projeto antes de repetir. Para inspecionar pixels, chame `render_frame` com projectId e frameId.
+4. O SDK em `integrations/studio/sdk/client.mjs` exporta studio(endpoint, token) para clientes de servidor. Use connect(), active(), draw(contexto, jsx, autor, id), render(recibo) e call(nome, argumentos). Proteja o token e guarde o ID antes de enviar.
+
+## Conexão OAuth para ChatGPT
+
+O comando `Imhotep.exe bridge` ou `./imhotep bridge` usa o Bun incluído e a mesma resolução de dados do aplicativo. Mantenha o processo em execução. O padrão é 127.0.0.1:4874. O modo local aceita IMHOTEP_BRIDGE_TOKEN. Para OAuth, configure todas as variáveis a seguir no processo da ponte. Nesse modo o token estático é desativado.
+
+| Variável | Valor |
+|---|---|
+| IMHOTEP_RESOURCE | URL HTTPS pública completa terminada em /mcp, também usada como audiência do token |
+| IMHOTEP_ISSUER | Emissor HTTPS exato do provedor OAuth |
+| IMHOTEP_JWKS | URL HTTPS das chaves públicas do emissor |
+| IMHOTEP_SUBJECT | Identificador sub da conta autorizada |
+| IMHOTEP_ALLOW_EDITS | 1 para habilitar escrita junto com o escopo imhotep:write |
+
+Use um provedor OAuth compatível com o cliente, com autorização por código e PKCE, e tokens de acesso JWT RS256 ou ES256 com exp, iss, aud, sub e scope. Exija imhotep:read e conceda imhotep:write apenas a quem deve editar. O acesso alcança todos os projetos desta pasta. Prefira uma pasta separada para projetos compartilhados. O provedor deve cadastrar o cliente e as URLs de retorno informadas pelo ChatGPT ou oferecer registro compatível. O Imhotep valida os tokens e não hospeda o login.
+
+Encaminhe via proxy HTTPS ou túnel privado autorizado as rotas /mcp, /.well-known/oauth-protected-resource e /.well-known/oauth-protected-resource/mcp para a ponte, preservando Authorization e WWW-Authenticate. Não publique a porta diretamente. O adaptador é destinado a chamadas de servidor sem Origin. No ChatGPT, em uma conta com suporte a apps MCP personalizados e escrita, cadastre IMHOTEP_RESOURCE com OAuth, autorize e confira se get_active_canvas e draw_on_canvas aparecem. O segundo exige edição habilitada no servidor e na conta. Nenhum túnel é aberto pelo instalador.
+
+### Testes opcionais com o editor
+
+Use um projeto descartável aberto. Defina IMHOTEP_TEST_PROJECT com o ID exato. Cada verificação a seguir cria um quadro real. Para `bun run verify:active`, informe IMHOTEP_URL e IMHOTEP_BRIDGE_TOKEN. Para `bun run verify:codex`, informe IMHOTEP_BIN e IMHOTEP_DATA_DIR e tenha o Codex CLI no PATH. Esse teste chama o app-server experimental em perfil temporário e não solicita um turno de modelo.
