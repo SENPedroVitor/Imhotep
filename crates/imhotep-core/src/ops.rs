@@ -667,6 +667,8 @@ pub struct ScreenElementSpec {
     pub color: Option<String>,
     #[serde(default)]
     pub font_size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
 }
 
 pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Vec<Operation>)> {
@@ -767,6 +769,9 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
                 t.parent_id = Some(frame_id.clone());
                 t.page_id = Some(page_id.clone());
                 t.font_size = Some(fs);
+                if let Some(family) = &el.font_family {
+                    t.font_family = Some(family.clone());
+                }
                 t.font_weight = Some(if kind == "heading" { 700 } else { 400 });
                 t.fill = Some(col);
                 if let Some(tok) = col_tok {

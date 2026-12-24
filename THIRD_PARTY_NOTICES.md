@@ -50,7 +50,7 @@ SOFTWARE.
 ```
 
 
-As fontes locais Inter, Manrope e JetBrains Mono são distribuídas sob SIL Open Font License. As licenças e seus avisos de autoria estão em `public/fonts/*-LICENSE.txt`.
+As fontes locais Inter, Newsreader, Manrope e JetBrains Mono são distribuídas sob SIL Open Font License. As licenças e seus avisos de autoria estão em `public/fonts/*-LICENSE.txt`.
 
 O suporte a mascotes do Imhotep implementa o contrato JSON v1 e o modelo de volume por seções transversais do projeto open-bot-avatar. Licença original:
 
@@ -77,3 +77,5 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+As variantes TTF de Inter, JetBrains Mono e Newsreader vêm de google/fonts (ofl/inter, ofl/jetbrainsmono e ofl/newsreader). Os arquivos Bold são instâncias estáticas do peso 700 geradas com FontTools para os renderizadores Rust. Newsreader.woff2 é a versão comprimida para a interface web.

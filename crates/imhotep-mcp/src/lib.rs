@@ -5,7 +5,8 @@ use std::path::Path;
 use base64::Engine;
 use imhotep_core::{
     avatar_presets, describe_document, export_avatar_json, lint_design, mascot_node, new_id,
-    render_avatar_svg, validate_avatar_json, AvatarProps, Document, NodeType, Operation, ScreenSpec,
+    render_avatar_svg, validate_avatar_json, AvatarProps, Document, NodeType, Operation,
+    ScreenSpec,
 };
 use imhotep_export::{export_code, render_png, CodeFormat};
 use imhotep_storage::{compare_docs, MutateRequest, SqliteStore};
@@ -125,7 +126,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "create_screen",
-            "description": "Cria uma tela inteira a partir de spec de alto nível.",
+            "description": "Cria uma tela. Em spec.elements, use kind heading ou text e fontFamily Newsreader para títulos editoriais, Inter para interface e JetBrains Mono para código.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -359,7 +360,7 @@ pub fn handle_rpc_message(store: &SqliteStore, msg: &Value) -> Option<Value> {
     let result = match method {
         "initialize" => Ok(json!({
             "protocolVersion": match params["protocolVersion"].as_str(){Some("2025-06-18")=>"2025-06-18",Some("2025-03-26")=>"2025-03-26",_=>"2024-11-05"},
-            "instructions":"Comece com design_skills. Use agent_cursor antes de editar uma camada e search_pinterest para referências.",
+            "instructions":"Use Newsreader em títulos editoriais, Inter na interface e JetBrains Mono em valores técnicos. Comece com design_skills. Use agent_cursor antes de editar uma camada e search_pinterest para referências.",
             "capabilities": { "tools": {} },
             "serverInfo": {
                 "name": "imhotep-native",
@@ -371,7 +372,18 @@ pub fn handle_rpc_message(store: &SqliteStore, msg: &Value) -> Option<Value> {
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match call_tool(store, name, &args) {
+            let job = new_id();
+            let notify = |ok: Option<bool>| {
+                let _ = publish(
+                    store,
+                    "activity",
+                    json!({"job":job,"project":args["projectId"],"tool":name,"ok":ok}),
+                );
+            };
+            notify(None);
+            let response = call_tool(store, name, &args);
+            notify(Some(response.is_ok()));
+            match response {
                 Ok(content) => Ok(content),
                 Err(err) => Ok(json!({
                     "isError": true,
@@ -664,7 +676,9 @@ fn call_tool(store: &SqliteStore, name: &str, args: &Value) -> Result<Value, Str
                 .avatar
                 .as_ref()
                 .ok_or_else(|| "O nó não é um mascote".to_string())?;
-            Ok(json!({ "content": [{ "type": "text", "text": export_avatar_json(&props.definition(&node.name)) }] }))
+            Ok(
+                json!({ "content": [{ "type": "text", "text": export_avatar_json(&props.definition(&node.name)) }] }),
+            )
         }
         "render_avatar" => {
             let pid = str_arg("projectId")?;
@@ -823,7 +837,10 @@ fn update_avatar(store: &SqliteStore, args: &Value) -> Result<Value, String> {
         props.look_at = serde_json::from_value(look.clone()).ok();
     }
     let mut node_changes = serde_json::Map::new();
-    node_changes.insert("avatar".into(), serde_json::to_value(&props).map_err(|e| e.to_string())?);
+    node_changes.insert(
+        "avatar".into(),
+        serde_json::to_value(&props).map_err(|e| e.to_string())?,
+    );
     node_changes.insert("pathData".into(), json!(props.body_path));
     node_changes.insert("fill".into(), json!(props.color));
     mutate_ops(
@@ -868,7 +885,10 @@ fn import_avatar(store: &SqliteStore, args: &Value) -> Result<Value, String> {
         props.state = state;
         props.mood = mood;
         let mut changes = serde_json::Map::new();
-        changes.insert("avatar".into(), serde_json::to_value(&props).map_err(|e| e.to_string())?);
+        changes.insert(
+            "avatar".into(),
+            serde_json::to_value(&props).map_err(|e| e.to_string())?,
+        );
         changes.insert("name".into(), json!(def.name));
         changes.insert("pathData".into(), json!(props.body_path));
         return mutate_ops(

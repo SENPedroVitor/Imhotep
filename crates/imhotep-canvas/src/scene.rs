@@ -22,7 +22,12 @@ static FONT_SYSTEM: OnceLock<Mutex<FontSystem>> = OnceLock::new();
 static FONT_CACHE: OnceLock<Mutex<HashMap<cosmic_text::fontdb::ID, FontData>>> = OnceLock::new();
 
 fn font_system() -> &'static Mutex<FontSystem> {
-    FONT_SYSTEM.get_or_init(|| Mutex::new(FontSystem::new()))
+    FONT_SYSTEM.get_or_init(|| {
+ let mut fs=FontSystem::new();
+ for (_,font) in imhotep_core::fonts::FACES {fs.db_mut().load_font_data(font.to_vec());}
+ for bytes in imhotep_core::fonts::BOLD {fs.db_mut().load_font_data(bytes.to_vec());}
+ Mutex::new(fs)
+})
 }
 
 fn font_cache() -> &'static Mutex<HashMap<cosmic_text::fontdb::ID, FontData>> {
@@ -54,9 +59,9 @@ pub fn build_vello_scene(
 
     // 1. Canvas background (Paper-inspired warm alabaster light / obsidian dark)
     let bg = if props.dark_canvas {
-        Color::from_rgba8(20, 20, 23, 255)
+        Color::from_rgba8(10, 10, 9, 255)
     } else {
-        Color::from_rgba8(240, 240, 238, 255)
+        Color::from_rgba8(236, 234, 228, 255)
     };
     scene.fill(
         Fill::NonZero,
@@ -535,10 +540,15 @@ fn draw_simple_text(
     buffer.set_size(&mut fs, Some(max_width.max(24.0) as f32), None);
 
     let family = match family_name {
-        "JetBrains Mono" | "monospace" => Family::Monospace,
+        "JetBrains Mono" | "monospace" => Family::Name("JetBrains Mono"),
+        "Inter" | "Newsreader" => Family::Name(family_name),
         _ => Family::SansSerif,
     };
-    let attrs = Attrs::new().family(family).weight(Weight(weight));
+    let weight=match family_name{
+ "Inter"|"Newsreader"|"JetBrains Mono"|"monospace"=>if weight>=600{700}else{400},
+ _=>weight,
+ };
+ let attrs = Attrs::new().family(family).weight(Weight(weight));
     buffer.set_text(&mut fs, text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(&mut fs, false);
 

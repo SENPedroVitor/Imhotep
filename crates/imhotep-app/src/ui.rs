@@ -72,6 +72,8 @@ enum Message {
     ToggleRulers,
     ToggleSnap,
     ToggleAgentDrawer,
+    JumpFrame(String),
+    Viewport(iced::Size),
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -160,8 +162,11 @@ enum AlignAxis {
 
 #[path = "hub.rs"]
 mod hub;
+#[path = "presence.rs"]
+mod presence;
 struct StudioApp {
     hub: hub::Hub,
+    presence: presence::Presence,
     data_dir: PathBuf,
     projects: Vec<ProjectMeta>,
     revisions: Vec<RevisionEntry>,
@@ -227,6 +232,10 @@ pub fn run_studio(data_dir: PathBuf) -> iced::Result {
         StudioApp::update,
         StudioApp::view,
     )
+    .font(imhotep_core::fonts::INTER)
+    .font(imhotep_core::fonts::MONO)
+    .font(imhotep_core::fonts::EDITORIAL)
+    .default_font(iced::Font::with_name("Inter"))
     .title(|app: &StudioApp| format!("Imhotep — {}", app.document.name))
     .theme(|app: &StudioApp| {
         if app.dark_mode {
@@ -267,6 +276,7 @@ impl StudioApp {
 
         let mut app = Self {
             hub: hub::Hub::new(&data_dir),
+            presence: presence::Presence::new(),
             data_dir,
             projects,
             revisions,
@@ -338,7 +348,7 @@ impl StudioApp {
             }
             _ => None,
         });
-        let tick_ms = if self.motion_playing {
+        let tick_ms = if self.motion_playing || self.presence.animating() {
             16
         } else if self
             .hub
@@ -370,6 +380,7 @@ impl StudioApp {
                     self.revision = saved.revision;
                     self.projects = store.list().unwrap_or_default();
                     self.revisions = store.history(&self.project_id).unwrap_or_default();
+                    self.refresh_links();
                     self.status = summary.to_string();
                 }
                 Err(err) => {
@@ -517,7 +528,12 @@ impl StudioApp {
             Message::ToggleGrid => self.show_grid = !self.show_grid,
             Message::ToggleRulers => self.show_rulers = !self.show_rulers,
             Message::ToggleSnap => self.snap_to_grid = !self.snap_to_grid,
-            Message::ToggleAgentDrawer => self.agent_drawer_open = !self.agent_drawer_open,
+            Message::ToggleAgentDrawer => {
+                self.agent_drawer_open = !self.agent_drawer_open;
+                self.refresh_links();
+            }
+            Message::JumpFrame(id) => self.jump_frame(id),
+            Message::Viewport(size) => self.presence.viewport = size,
             Message::ZoomIn => self.camera.zoom = (self.camera.zoom * 1.2).min(16.0),
             Message::ZoomOut => self.camera.zoom = (self.camera.zoom / 1.2).max(0.08),
             Message::ZoomFit => {
@@ -890,6 +906,7 @@ impl StudioApp {
             }
             Message::Tick => {
                 self.hub_tick();
+                self.presence.tick();
                 if self.motion_playing {
                     self.motion_time_ms = (self.motion_time_ms + 16.) % 2000.;
                 }
@@ -924,6 +941,7 @@ impl StudioApp {
                             self.layout = Arc::new(compute_layout(&rec.document));
                             self.document = Arc::new(rec.document);
                             self.revisions = store.history(&self.project_id).unwrap_or_default();
+                            self.refresh_links();
                             self.sync_inspector();
                             if let Some((r, entry)) = edited
                                 .and_then(|id| self.layout.get(&id))
@@ -997,6 +1015,8 @@ impl StudioApp {
                 if let Ok(store) = SqliteStore::open(&self.data_dir) {
                     if let Ok(rec) = store.get(&pid) {
                         self.hub.screen = 0;
+                        self.agent_drawer_open = false;
+                        self.presence.clear();
                         self.hub.cursors.clear();
                         self.proto_preview = None;
                         self.inline_editing = None;
@@ -1011,6 +1031,7 @@ impl StudioApp {
                         self.project_id = rec.id;
                         self.revision = rec.revision;
                         self.revisions = store.history(&self.project_id).unwrap_or_default();
+                        self.refresh_links();
                         self.active_page = rec
                             .document
                             .pages
@@ -1031,6 +1052,8 @@ impl StudioApp {
                     if let Ok(rec) = store.create(&name, None) {
                         self.projects = store.list().unwrap_or_default();
                         self.hub.screen = 0;
+                        self.agent_drawer_open = false;
+                        self.presence.clear();
                         self.hub.cursors.clear();
                         self.proto_preview = None;
                         self.inline_editing = None;
@@ -1045,6 +1068,7 @@ impl StudioApp {
                         self.project_id = rec.id;
                         self.revision = rec.revision;
                         self.revisions = store.history(&self.project_id).unwrap_or_default();
+                        self.refresh_links();
                         self.layout = Arc::new(compute_layout(&rec.document));
                         self.document = Arc::new(rec.document);
                         self.selected.clear();
@@ -1553,7 +1577,9 @@ impl StudioApp {
             let tab_btn = button(
                 row![
                     icons::page(12.0, if active { p.text_primary } else { p.text_muted }),
-                    text(proj.name.chars().take(15).collect::<String>()).size(12)
+                    text(proj.name.chars().take(15).collect::<String>())
+                        .font(crate::theme::EDITORIAL)
+                        .size(16)
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -1682,7 +1708,7 @@ impl StudioApp {
             text(&self.document.name).size(13.5),
             space::horizontal(),
             text(format!("v{}", self.revision))
-                .size(10.5)
+                .size(11.5)
                 .color(p.text_muted),
         ]
         .align_y(Alignment::Center)
@@ -1718,7 +1744,7 @@ impl StudioApp {
                 // Pages section
                 body = body.push(
                     row![
-                        text("Páginas").size(11).color(p.text_secondary),
+                        text("Páginas").size(11.5).color(p.text_secondary),
                         space::horizontal(),
                         hint(
                             button(icons::plus(12.0, p.text_secondary))
@@ -1760,7 +1786,8 @@ impl StudioApp {
                     .push(rule::horizontal(1).style(subtle_rule_style(p)))
                     .push(space::vertical().height(4))
                     .push(
-                        container(text("Camadas").size(11).color(p.text_secondary)).padding([2, 4]),
+                        container(text("Camadas").size(11.5).color(p.text_secondary))
+                            .padding([2, 4]),
                     );
 
                 let roots: Vec<&Node> = self
@@ -1778,8 +1805,12 @@ impl StudioApp {
             }
             SidebarTab::Components => {
                 body = body.push(
-                    container(text("Componentes locais").size(11).color(p.text_secondary))
-                        .padding([2, 4]),
+                    container(
+                        text("Componentes locais")
+                            .size(11.5)
+                            .color(p.text_secondary),
+                    )
+                    .padding([2, 4]),
                 );
                 let comps: Vec<&Node> = self
                     .document
@@ -1803,7 +1834,7 @@ impl StudioApp {
                             icons::component(13.0, p.accent),
                             text(&c.name).size(12),
                             space::horizontal(),
-                            button(text("Inserir").size(11))
+                            button(text("Inserir").size(11.5))
                                 .padding([3, 8])
                                 .style(pill_button_style(p, false))
                                 .on_press(Message::InstantiateComponent(c.id.clone())),
@@ -1816,7 +1847,7 @@ impl StudioApp {
             }
             SidebarTab::Theme => {
                 body = body.push(
-                    container(text("Modos e temas").size(11).color(p.text_secondary))
+                    container(text("Modos e temas").size(11.5).color(p.text_secondary))
                         .padding([2, 4]),
                 );
                 if let Some(studio) = &self.document.studio {
@@ -1837,7 +1868,7 @@ impl StudioApp {
                     .push(rule::horizontal(1).style(subtle_rule_style(p)))
                     .push(space::vertical().height(4))
                     .push(
-                        container(text("Tokens de design").size(11).color(p.text_secondary))
+                        container(text("Tokens de design").size(11.5).color(p.text_secondary))
                             .padding([2, 4]),
                     );
                 for tok in &self.document.tokens {
@@ -1857,39 +1888,13 @@ impl StudioApp {
                     r = r
                         .push(text(format!("${}", tok.id)).size(12))
                         .push(space::horizontal())
-                        .push(text(val_str).size(11).color(p.text_muted));
+                        .push(text(val_str).size(11.5).color(p.text_muted));
                     body = body.push(r);
                 }
             }
         }
 
-        let footer = container(
-            row![
-                button(
-                    row![
-                        icons::terminal(
-                            13.0,
-                            if self.agent_drawer_open {
-                                p.accent
-                            } else {
-                                p.text_secondary
-                            }
-                        ),
-                        text("Agente MCP").size(11.5),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center)
-                )
-                .padding([4, 8])
-                .style(icon_button_style(p, self.agent_drawer_open))
-                .on_press(Message::ToggleAgentDrawer),
-                space::horizontal(),
-                text(&self.status).size(10.5).color(p.text_muted),
-            ]
-            .padding([6, 8])
-            .align_y(Alignment::Center),
-        )
-        .width(Length::Fill);
+        let footer = self.presence_bar(p);
 
         container(
             column![
@@ -2091,7 +2096,9 @@ impl StudioApp {
             alt_pressed: self.alt_pressed,
         };
 
-        let canvas_layer = design_canvas(props, Message::Canvas);
+        let canvas_layer = iced::widget::sensor(design_canvas(props, Message::Canvas))
+            .on_show(Message::Viewport)
+            .on_resize(Message::Viewport);
 
         // Paper-style floating vertical tool rail on the left edge of the canvas
         let tool_btn = |t: CanvasTool, ico: Element<'a, Message>| -> Element<'a, Message> {
@@ -2216,25 +2223,25 @@ impl StudioApp {
         if self.selected.len() >= 2 {
             pill_row = pill_row
                 .push(
-                    button(text("Union").size(11))
+                    button(text("Union").size(11.5))
                         .padding([4, 7])
                         .style(icon_button_style(p, false))
                         .on_press(Message::BooleanOp(BooleanKind::Union)),
                 )
                 .push(
-                    button(text("Subtract").size(11))
+                    button(text("Subtract").size(11.5))
                         .padding([4, 7])
                         .style(icon_button_style(p, false))
                         .on_press(Message::BooleanOp(BooleanKind::Subtract)),
                 )
                 .push(
-                    button(text("Intersect").size(11))
+                    button(text("Intersect").size(11.5))
                         .padding([4, 7])
                         .style(icon_button_style(p, false))
                         .on_press(Message::BooleanOp(BooleanKind::Intersect)),
                 )
                 .push(
-                    button(text("Exclude").size(11))
+                    button(text("Exclude").size(11.5))
                         .padding([4, 7])
                         .style(icon_button_style(p, false))
                         .on_press(Message::BooleanOp(BooleanKind::Exclude)),
@@ -2344,7 +2351,7 @@ impl StudioApp {
                 Position::Top,
             ))
             .push(hint(
-                button(text(format!("{:.0}%", self.camera.zoom * 100.0)).size(11))
+                button(text(format!("{:.0}%", self.camera.zoom * 100.0)).size(11.5))
                     .padding([3, 6])
                     .style(icon_button_style(p, false))
                     .on_press(Message::ZoomFit),
@@ -2389,7 +2396,7 @@ impl StudioApp {
                     text("Imhotep · Atividade MCP").size(12),
                     space::horizontal(),
                     text(format!("rev {}", self.revision))
-                        .size(11)
+                        .size(11.5)
                         .color(p.text_muted),
                 ]
                 .spacing(6)
@@ -2397,18 +2404,10 @@ impl StudioApp {
             );
             log_col = log_col.push(rule::horizontal(1).style(subtle_rule_style(p)));
             for rev in self.revisions.iter().take(8) {
-                log_col = log_col.push(
-                    column![
-                        text(format!("• {} · rev {}", rev.author, rev.revision))
-                            .size(11)
-                            .color(p.accent_text),
-                        text(&rev.summary).size(11).color(p.text_secondary),
-                    ]
-                    .spacing(1),
-                );
+                log_col = log_col.push(self.bubble(rev));
             }
             let drawer = container(
-                container(scrollable(log_col).height(Length::Fixed(210.0)))
+                container(scrollable(log_col).height(Length::Fixed(300.0)))
                     .padding(12)
                     .width(Length::Fixed(330.0))
                     .style(agent_drawer_style(p)),
@@ -2485,7 +2484,7 @@ impl StudioApp {
                         )
                         .width(Length::Fixed(340.0)),
                         text(format!("{:.0} ms", self.motion_time_ms))
-                            .size(11)
+                            .size(11.5)
                             .color(p.text_secondary),
                     ]
                     .spacing(10)
@@ -2513,13 +2512,17 @@ impl StudioApp {
     /// Paper-style Right Inspector (276px): airy 1px-divided sections, compact prefix inputs,
     /// live color swatches, Flex direction icon strip, Radius slider, Blending, and Effects.
     fn view_right_inspector<'a>(&'a self, p: Palette) -> Element<'a, Message> {
-        let mut col = Column::new().spacing(10).padding([12, 12]);
+        let mut col = Column::new().spacing(12).padding([12, 12]);
 
         let field = |prefix: &'static str, val: &str, on_ch: fn(String) -> Message| {
             container(
                 row![
-                    text(prefix).size(11).color(p.text_muted),
+                    text(prefix)
+                        .font(crate::theme::MONO)
+                        .size(11.5)
+                        .color(p.text_muted),
                     text_input("", val)
+                        .font(crate::theme::MONO)
                         .on_input(on_ch)
                         .style(flat_input_style(p))
                         .padding([4, 4])
@@ -2557,7 +2560,7 @@ impl StudioApp {
                                     NodeType::Arrow => "Seta",
                                     NodeType::Avatar => "Mascote",
                                 })
-                                .size(10.5)
+                                .size(11.5)
                                 .color(p.text_muted),
                             ]
                             .align_y(Alignment::Center),
@@ -2649,7 +2652,7 @@ impl StudioApp {
                                             "done" => "Concluído",
                                             _ => state,
                                         })
-                                        .size(11)
+                                        .size(11.5)
                                     )
                                     .padding([4, 8])
                                     .style(pill_button_style(p, false))
@@ -2660,7 +2663,7 @@ impl StudioApp {
                                             "happy" => "Feliz",
                                             _ => mood,
                                         })
-                                        .size(11)
+                                        .size(11.5)
                                     )
                                     .padding([4, 8])
                                     .style(pill_button_style(p, false))
@@ -2684,15 +2687,15 @@ impl StudioApp {
                             )
                             .push(
                                 row![
-                                    button(text("Importar").size(11))
+                                    button(text("Importar").size(11.5))
                                         .padding([4, 8])
                                         .style(pill_button_style(p, false))
                                         .on_press(Message::ImportAvatarJson),
-                                    button(text("Exportar").size(11))
+                                    button(text("Exportar").size(11.5))
                                         .padding([4, 8])
                                         .style(pill_button_style(p, false))
                                         .on_press(Message::ExportAvatarJson),
-                                    button(text("Modelo").size(11))
+                                    button(text("Modelo").size(11.5))
                                         .padding([4, 8])
                                         .style(pill_button_style(p, false))
                                         .on_press(Message::CycleMascotPreset),
@@ -2796,6 +2799,7 @@ impl StudioApp {
                                     .width(Length::Fill),
                                 container(
                                     text_input("0", &self.insp_radius)
+                                        .font(crate::theme::MONO)
                                         .on_input(Message::EditRadius)
                                         .style(flat_input_style(p))
                                         .padding([4, 6])
@@ -2821,7 +2825,7 @@ impl StudioApp {
                                 )
                                 .width(Length::Fill),
                                 text(format!("{op_pct:.0}%"))
-                                    .size(11)
+                                    .size(11.5)
                                     .color(p.text_secondary),
                                 button(
                                     text(match n.blend_mode {
@@ -2838,7 +2842,7 @@ impl StudioApp {
                                         BlendMode::Difference => "Diferença",
                                         BlendMode::Exclusion => "Exclusão",
                                     })
-                                    .size(11)
+                                    .size(11.5)
                                 )
                                 .padding([4, 8])
                                 .style(pill_button_style(p, false))
@@ -2855,7 +2859,7 @@ impl StudioApp {
                             row![
                                 text("Preenchimento").size(12).color(p.text_primary),
                                 space::horizontal(),
-                                button(text("+ Gradiente").size(10.5))
+                                button(text("+ Gradiente").size(11.5))
                                     .padding([2, 7])
                                     .style(icon_button_style(p, false))
                                     .on_press(Message::AddGradientFill),
@@ -2869,6 +2873,7 @@ impl StudioApp {
                                     .height(22)
                                     .style(swatch_style(&self.insp_fill, p)),
                                 text_input("#FFFFFF", &self.insp_fill)
+                                    .font(crate::theme::MONO)
                                     .on_input(Message::EditFill)
                                     .style(flat_input_style(p))
                                     .padding([4, 8])
@@ -2890,12 +2895,14 @@ impl StudioApp {
                                     .height(22)
                                     .style(swatch_style(&self.insp_stroke, p)),
                                 text_input("Sem cor", &self.insp_stroke)
+                                    .font(crate::theme::MONO)
                                     .on_input(Message::EditStroke)
                                     .style(flat_input_style(p))
                                     .padding([4, 8])
                                     .size(11.5)
                                     .width(Length::Fill),
                                 text_input("1", &self.insp_stroke_w)
+                                    .font(crate::theme::MONO)
                                     .on_input(Message::EditStrokeWidth)
                                     .style(flat_input_style(p))
                                     .padding([4, 6])
@@ -2913,7 +2920,7 @@ impl StudioApp {
                             row![
                                 text("Efeitos").size(12).color(p.text_primary),
                                 space::horizontal(),
-                                button(text("+ Sombra").size(10.5))
+                                button(text("+ Sombra").size(11.5))
                                     .padding([2, 7])
                                     .style(icon_button_style(p, false))
                                     .on_press(Message::AddDropShadow),
@@ -2951,8 +2958,8 @@ impl StudioApp {
                                     format!("{label} (oculto)")
                                 })
                                 .width(Length::Fill)
-                                .size(11),
-                                button(text("Remover").size(11))
+                                .size(11.5),
+                                button(text("Remover").size(11.5))
                                     .padding([3, 5])
                                     .style(danger_ghost_style(p))
                                     .on_press(Message::RemoveEffect(n.id.clone(), index))
@@ -2997,7 +3004,7 @@ impl StudioApp {
                                 container(
                                     row![
                                         hint(
-                                            button(text("E").size(10.5))
+                                            button(text("E").size(11.5))
                                                 .padding([3, 7])
                                                 .style(segmented_item_style(
                                                     p,
@@ -3010,7 +3017,7 @@ impl StudioApp {
                                             Position::Top
                                         ),
                                         hint(
-                                            button(text("C").size(10.5))
+                                            button(text("C").size(11.5))
                                                 .padding([3, 7])
                                                 .style(segmented_item_style(
                                                     p,
@@ -3023,7 +3030,7 @@ impl StudioApp {
                                             Position::Top
                                         ),
                                         hint(
-                                            button(text("D").size(10.5))
+                                            button(text("D").size(11.5))
                                                 .padding([3, 7])
                                                 .style(segmented_item_style(
                                                     p,
@@ -3036,7 +3043,7 @@ impl StudioApp {
                                             Position::Top
                                         ),
                                         hint(
-                                            button(text("↔").size(10.5))
+                                            button(text("↔").size(11.5))
                                                 .padding([3, 6])
                                                 .style(segmented_item_style(
                                                     p,
@@ -3057,7 +3064,7 @@ impl StudioApp {
                                 container(
                                     row![
                                         hint(
-                                            button(text("T").size(10.5))
+                                            button(text("T").size(11.5))
                                                 .padding([3, 7])
                                                 .style(segmented_item_style(
                                                     p,
@@ -3070,7 +3077,7 @@ impl StudioApp {
                                             Position::Top
                                         ),
                                         hint(
-                                            button(text("C").size(10.5))
+                                            button(text("C").size(11.5))
                                                 .padding([3, 7])
                                                 .style(segmented_item_style(
                                                     p,
@@ -3083,7 +3090,7 @@ impl StudioApp {
                                             Position::Top
                                         ),
                                         hint(
-                                            button(text("B").size(10.5))
+                                            button(text("B").size(11.5))
                                                 .padding([3, 7])
                                                 .style(segmented_item_style(
                                                     p,
@@ -3096,7 +3103,7 @@ impl StudioApp {
                                             Position::Top
                                         ),
                                         hint(
-                                            button(text("↕").size(10.5))
+                                            button(text("↕").size(11.5))
                                                 .padding([3, 6])
                                                 .style(segmented_item_style(
                                                     p,
@@ -3165,7 +3172,7 @@ impl StudioApp {
                         {
                             col = col.push(
                                 text(format!("{}: {}", cm.author, cm.text))
-                                    .size(11)
+                                    .size(11.5)
                                     .color(p.text_secondary),
                             );
                         }
@@ -3190,7 +3197,7 @@ impl StudioApp {
                         );
                 } else {
                     col = col
-                        .push(text("Canvas").size(12).color(p.text_primary))
+                        .push(text(if self.document.nodes.iter().any(|n|n.node_type==NodeType::Frame){"Nenhuma seleção"}else{"Crie seu primeiro frame"}).font(crate::theme::EDITORIAL).size(23).color(p.text_primary))
                         .push(
                             text("Selecione uma camada para ver as propriedades ou escolha uma ferramenta à esquerda.")
                                 .size(11.5)
@@ -3249,7 +3256,7 @@ impl StudioApp {
                                 TriggerType::Drag => "arrastar",
                             }
                         ))
-                        .size(11)
+                        .size(11.5)
                         .color(p.text_secondary),
                     );
                 }
@@ -3259,15 +3266,15 @@ impl StudioApp {
                     .push(text("Exportar").size(12).color(p.text_primary))
                     .push(
                         row![
-                            button(text("PNG 1x").size(11))
+                            button(text("PNG 1x").size(11.5))
                                 .padding([4, 8])
                                 .style(pill_button_style(p, false))
                                 .on_press(Message::ExportAsset("png1x")),
-                            button(text("PNG 2x").size(11))
+                            button(text("PNG 2x").size(11.5))
                                 .padding([4, 8])
                                 .style(pill_button_style(p, false))
                                 .on_press(Message::ExportAsset("png2x")),
-                            button(text("SVG").size(11))
+                            button(text("SVG").size(11.5))
                                 .padding([4, 8])
                                 .style(pill_button_style(p, false))
                                 .on_press(Message::ExportAsset("svg")),
@@ -3276,15 +3283,15 @@ impl StudioApp {
                     )
                     .push(
                         row![
-                            button(text("HTML").size(11))
+                            button(text("HTML").size(11.5))
                                 .padding([4, 8])
                                 .style(pill_button_style(p, false))
                                 .on_press(Message::ExportAsset("html")),
-                            button(text("React").size(11))
+                            button(text("React").size(11.5))
                                 .padding([4, 8])
                                 .style(pill_button_style(p, false))
                                 .on_press(Message::ExportAsset("react")),
-                            button(text("Tailwind").size(11))
+                            button(text("Tailwind").size(11.5))
                                 .padding([4, 8])
                                 .style(pill_button_style(p, false))
                                 .on_press(Message::ExportAsset("tailwind")),
@@ -3297,24 +3304,36 @@ impl StudioApp {
                     col = col
                         .push(text("CSS").size(11.5).color(p.text_primary))
                         .push(
-                            container(text(node_css(&self.document, n)).size(10.5))
-                                .padding(8)
-                                .width(Length::Fill)
-                                .style(field_box_style(p)),
+                            container(
+                                text(node_css(&self.document, n))
+                                    .font(crate::theme::MONO)
+                                    .size(11.5),
+                            )
+                            .padding(8)
+                            .width(Length::Fill)
+                            .style(field_box_style(p)),
                         )
                         .push(text("Tailwind").size(11.5).color(p.text_primary))
                         .push(
-                            container(text(node_tailwind_classes(&self.document, n)).size(10.5))
-                                .padding(8)
-                                .width(Length::Fill)
-                                .style(field_box_style(p)),
+                            container(
+                                text(node_tailwind_classes(&self.document, n))
+                                    .font(crate::theme::MONO)
+                                    .size(11.5),
+                            )
+                            .padding(8)
+                            .width(Length::Fill)
+                            .style(field_box_style(p)),
                         )
                         .push(text("React TSX").size(11.5).color(p.text_primary))
                         .push(
-                            container(text(node_react_snippet(&self.document, n, true)).size(10))
-                                .padding(8)
-                                .width(Length::Fill)
-                                .style(field_box_style(p)),
+                            container(
+                                text(node_react_snippet(&self.document, n, true))
+                                    .font(crate::theme::MONO)
+                                    .size(11.5),
+                            )
+                            .padding(8)
+                            .width(Length::Fill)
+                            .style(field_box_style(p)),
                         );
                 }
 
@@ -3335,7 +3354,7 @@ impl StudioApp {
                             "[{}] {}: {}",
                             issue.severity, issue.name, issue.message
                         ))
-                        .size(10.5)
+                        .size(11.5)
                         .color(p.text_secondary),
                     );
                 }
@@ -3367,7 +3386,7 @@ impl StudioApp {
                                     },
                                     a.keyframes.len()
                                 ))
-                                .size(10.5)
+                                .size(11.5)
                                 .color(p.text_muted),
                             ]
                             .spacing(2),

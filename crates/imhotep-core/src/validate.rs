@@ -7,6 +7,7 @@ use crate::{CoreError, CoreResult};
 const BUILTIN_FONTS: &[&str] = &[
     "Inter",
     "Manrope",
+    "Newsreader",
     "JetBrains Mono",
     "sans-serif",
     "monospace",

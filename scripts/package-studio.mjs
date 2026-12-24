@@ -22,6 +22,9 @@ for (const name of [
   ".agents/plugins",
   "examples/vinyl-sundays.imhotep",
   "desktop/BUN-LICENSE.md",
+  "public/fonts/Inter-LICENSE.txt",
+  "public/fonts/JetBrainsMono-LICENSE.txt",
+  "public/fonts/Newsreader-LICENSE.txt",
   "PONTE.md",
 ]) {
   await cp(name, join(dest, name), { recursive: true });

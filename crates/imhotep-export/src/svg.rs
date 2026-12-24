@@ -17,6 +17,22 @@ pub fn escape_xml(s: &str) -> String {
 
 /// Renders an entire page or a single frame into a standalone SVG document.
 pub fn render_svg(doc: &Document, frame_id: Option<&str>) -> String {
+    use base64::Engine;
+    let mut svg=render_svg_body(doc,frame_id);
+    let mut css=String::new();
+    for (name,bytes) in imhotep_core::fonts::FACES {
+        if svg.contains(&format!("font-family=\"{name}\"")) {
+            let encoded=base64::engine::general_purpose::STANDARD.encode(bytes);
+            let _=write!(css,"@font-face{{font-family:'{name}';src:url(data:font/ttf;base64,{encoded}) format('truetype');font-weight:100 900}}");
+        }
+    }
+    if !css.is_empty(){
+        svg.insert_str(svg.find("<defs>").unwrap()+6,&format!("<style>{css}</style>"));
+    }
+    svg
+}
+
+pub fn render_svg_body(doc:&Document,frame_id:Option<&str>)->String{
     let rects = compute_layout(doc);
 
     let (vx, vy, vw, vh, roots): (f64, f64, f64, f64, Vec<&Node>) = if let Some(fid) = frame_id {

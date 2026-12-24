@@ -208,7 +208,7 @@ impl Hub {
             .collect::<Vec<_>>()
         {
             if let Ok(record) = store.get(&item.id) {
-                let svg = render_svg(&record.document, None);
+                let svg = imhotep_export::svg::render_svg_body(&record.document, None);
                 self.previews.insert(
                     item.id,
                     (
@@ -233,7 +233,7 @@ impl Hub {
         self.cursors
             .iter()
             .map(|(name, (x, y, a, b, t))| {
-                let k = 1. - (1. - (t.elapsed().as_secs_f64() / 0.38).min(1.)).powi(3);
+                let k = 1. - (1. - (t.elapsed().as_secs_f64() / 0.28).min(1.)).powi(3);
                 (name.clone(), x + (a - x) * k, y + (b - y) * k)
             })
             .collect()
@@ -282,7 +282,7 @@ impl StudioApp {
             else {
                 continue;
             };
-            if !matches!(kind, "cursor" | "hello" | "pins" | "reply")
+            if !matches!(kind, "activity" | "cursor" | "hello" | "pins" | "reply")
                 || id.len() != 36
                 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
             {
@@ -297,6 +297,7 @@ impl StudioApp {
                 .as_secs();
             if age
                 > match kind {
+                    "activity" => 5,
                     "pins" => 23,
                     "cursor" => 5,
                     "hello" => 120,
@@ -317,6 +318,9 @@ impl StudioApp {
                 continue;
             };
             match kind {
+                "activity" if v["project"].is_null() || v["project"] == self.project_id => {
+                    self.presence.event(&v)
+                }
                 "hello" => {
                     h.client = format!(
                         "Último cliente MCP • {}",
@@ -406,6 +410,7 @@ impl StudioApp {
     pub(super) fn hub_view(&self, p: Palette) -> Element<'_, Message> {
         let h = &self.hub;
         let nav = row![
+            text("●").size(12).color(crate::theme::BRAND),
             text("Imhotep").size(23).color(p.text_primary),
             space::horizontal(),
             pill("Canvases", Go(1), p, h.screen == 1),
@@ -545,7 +550,7 @@ impl StudioApp {
             _ => {
                 let mut items = column![
                     row![
-                        text("Meus canvases").size(32),
+                        text("Meus canvases").font(crate::theme::EDITORIAL).size(38),
                         space::horizontal(),
                         button(text("+  Novo canvas").size(14))
                             .style(pill_button_style(p, true))
@@ -577,14 +582,17 @@ impl StudioApp {
                         };
                         let card = column![
                             row![
-                                icons::page(24., p.accent),
+                                icons::page(24., crate::theme::BRAND),
                                 space::horizontal(),
                                 text(format!("Rev. {}", proj.revision))
                                     .size(12)
                                     .color(p.text_muted)
                             ],
                             preview,
-                            text(title).size(19).color(p.text_primary),
+                            text(title)
+                                .font(crate::theme::EDITORIAL)
+                                .size(24)
+                                .color(p.text_primary),
                             text(
                                 proj.updated_at
                                     .chars()
@@ -610,7 +618,11 @@ impl StudioApp {
                                         .into(),
                                     ),
                                     border: iced::Border {
-                                        color: if selected { p.accent } else { p.border },
+                                        color: if selected {
+                                            crate::theme::BRAND
+                                        } else {
+                                            p.border
+                                        },
                                         width: 1.,
                                         radius: 15.into(),
                                     },

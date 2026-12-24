@@ -228,6 +228,17 @@ fn render_jsx(doc: &Document, node: &Node, tailwind: bool, indent: usize) -> Str
     let mut style_entries = Vec::new();
     style_entries.push(format!("width: {}", node.width.round() as i64));
     style_entries.push(format!("height: {}", node.height.round() as i64));
+    if node.node_type == NodeType::Text {
+        if let Some(family) = &node.font_family {
+            style_entries.push(format!("fontFamily: {}", serde_json::to_string(family).unwrap()));
+        }
+        if let Some(size) = doc.resolve_number(node, "fontSize") {
+            style_entries.push(format!("fontSize: {size}"));
+        }
+        if let Some(weight) = node.font_weight {
+            style_entries.push(format!("fontWeight: {weight}"));
+        }
+    }
     if !tailwind {
         if let Some(fill) = doc.resolve_color(node, "fill") {
             if fill != "none" {

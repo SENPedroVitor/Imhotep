@@ -130,6 +130,7 @@ export function validateDocument(doc) {
         [
           "Inter",
           "Manrope",
+          "Newsreader",
           "JetBrains Mono",
           "sans-serif",
           "monospace",
