@@ -14,9 +14,10 @@ use imhotep_canvas::{design_canvas, Camera, CanvasEvent, CanvasProps, CanvasTool
 use imhotep_core::geometry::BooleanKind;
 use imhotep_core::prototype::PrototypeSession;
 use imhotep_core::{
-    apply_operations, lint_design, new_id, ActionType, BlendMode, Document, Effect, GradientStop,
-    HistoryStack, HorizontalConstraint, Interaction, LayoutMode, Node, NodeType, Operation, Paint,
-    TriggerType, VerticalConstraint,
+    apply_operations, avatar_presets, export_avatar_json, lint_design, mascot_node, new_id,
+    validate_avatar_json, ActionType, AvatarProps, BlendMode, Document, Effect, GradientStop,
+    HistoryStack, HorizontalConstraint, Interaction, LayoutMode, LookAt, Node, NodeType, Operation,
+    Paint, TriggerType, VerticalConstraint,
 };
 use imhotep_export::{
     export_code, node_css, node_react_snippet, node_tailwind_classes, render_png_scaled,
@@ -113,6 +114,22 @@ enum Message {
     SwitchProject(String),
     NewProject,
     KeyboardEvent(Key, Modifiers),
+    CreateMascot,
+    CycleMascotPreset,
+    EditAvatarPath(String),
+    EditEyeColor(String),
+    EditEyeX(String),
+    EditEyeY(String),
+    EditEyeSpacing(String),
+    EditEyeScale(String),
+    EditAvatarDepth(String),
+    EditLookX(String),
+    EditLookY(String),
+    CycleAvatarState,
+    CycleAvatarMood,
+    AvatarJsonChanged(String),
+    ImportAvatarJson,
+    ExportAvatarJson,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -168,6 +185,17 @@ struct StudioApp {
     insp_rot: String,
     insp_gap: String,
     insp_padding: String,
+    insp_avatar_path: String,
+    insp_eye_color: String,
+    insp_eye_x: String,
+    insp_eye_y: String,
+    insp_eye_spacing: String,
+    insp_eye_scale: String,
+    insp_depth: String,
+    insp_look_x: String,
+    insp_look_y: String,
+    avatar_json_draft: String,
+    mascot_preset: usize,
     comment_draft: String,
     // Motion & Prototype
     motion_playing: bool,
@@ -264,6 +292,17 @@ impl StudioApp {
             insp_rot: String::new(),
             insp_gap: String::new(),
             insp_padding: String::new(),
+            insp_avatar_path: String::new(),
+            insp_eye_color: String::new(),
+            insp_eye_x: String::new(),
+            insp_eye_y: String::new(),
+            insp_eye_spacing: String::new(),
+            insp_eye_scale: String::new(),
+            insp_depth: String::new(),
+            insp_look_x: String::new(),
+            insp_look_y: String::new(),
+            avatar_json_draft: String::new(),
+            mascot_preset: 0,
             comment_draft: String::new(),
             motion_playing: false,
             motion_time_ms: 0.0,
@@ -361,6 +400,20 @@ impl StudioApp {
         self.insp_rot = format!("{:.0}", n.rotation.unwrap_or(0.0));
         self.insp_gap = format!("{:.0}", n.gap.unwrap_or(0.0));
         self.insp_padding = format!("{:.0}", n.padding.unwrap_or(0.0));
+        if let Some(avatar) = &n.avatar {
+            self.insp_avatar_path = avatar.body_path.clone();
+            self.insp_eye_color = avatar.eye_color.clone();
+            self.insp_eye_x = format!("{:.1}", avatar.eyes.x);
+            self.insp_eye_y = format!("{:.1}", avatar.eyes.y);
+            self.insp_eye_spacing = format!("{:.1}", avatar.eyes.spacing);
+            self.insp_eye_scale = format!("{:.2}", avatar.eyes.scale);
+            self.insp_depth = format!("{:.1}", avatar.depth);
+            self.insp_look_x = format!("{:.2}", avatar.look_at.map(|l| l.x).unwrap_or(0.0));
+            self.insp_look_y = format!("{:.2}", avatar.look_at.map(|l| l.y).unwrap_or(0.0));
+            if self.insp_fill == "none" {
+                self.insp_fill = avatar.color.clone();
+            }
+        }
     }
 
     fn update_selected_field(&mut self, key: &str, value: serde_json::Value) {
@@ -597,7 +650,15 @@ impl StudioApp {
             Message::EditFill(v) => {
                 self.insp_fill = v.clone();
                 if imhotep_core::validate::is_valid_color(&v) {
-                    self.update_selected_field("fill", json!(v));
+                    if self
+                        .primary_selected()
+                        .is_some_and(|n| n.node_type == NodeType::Avatar)
+                    {
+                        self.update_avatar(|props| props.color = v.clone());
+                        self.update_selected_field("fill", json!(v));
+                    } else {
+                        self.update_selected_field("fill", json!(v));
+                    }
                 }
             }
             Message::EditStroke(v) => {
@@ -948,6 +1009,75 @@ impl StudioApp {
                     }
                 }
             }
+            Message::CreateMascot => self.create_mascot(None),
+            Message::CycleMascotPreset => {
+                let presets = avatar_presets();
+                self.mascot_preset = (self.mascot_preset + 1) % presets.len();
+                self.create_mascot(Some(presets[self.mascot_preset].id.clone()));
+            }
+            Message::EditAvatarPath(v) => {
+                self.insp_avatar_path = v.clone();
+                self.update_avatar(|props| props.body_path = v);
+            }
+            Message::EditEyeColor(v) => {
+                self.insp_eye_color = v.clone();
+                if imhotep_core::avatar::contract::is_avatar_color(&v) {
+                    self.update_avatar(|props| props.eye_color = v);
+                }
+            }
+            Message::EditEyeX(v) => {
+                self.insp_eye_x = v.clone();
+                if let Ok(n) = v.parse::<f64>() {
+                    self.update_avatar(|props| props.eyes.x = n);
+                }
+            }
+            Message::EditEyeY(v) => {
+                self.insp_eye_y = v.clone();
+                if let Ok(n) = v.parse::<f64>() {
+                    self.update_avatar(|props| props.eyes.y = n);
+                }
+            }
+            Message::EditEyeSpacing(v) => {
+                self.insp_eye_spacing = v.clone();
+                if let Ok(n) = v.parse::<f64>() {
+                    self.update_avatar(|props| props.eyes.spacing = n);
+                }
+            }
+            Message::EditEyeScale(v) => {
+                self.insp_eye_scale = v.clone();
+                if let Ok(n) = v.parse::<f64>() {
+                    self.update_avatar(|props| props.eyes.scale = n);
+                }
+            }
+            Message::EditAvatarDepth(v) => {
+                self.insp_depth = v.clone();
+                if let Ok(n) = v.parse::<f64>() {
+                    self.update_avatar(|props| props.depth = n);
+                }
+            }
+            Message::EditLookX(v) => {
+                self.insp_look_x = v.clone();
+                if let Ok(x) = v.parse::<f64>() {
+                    let y = self.insp_look_y.parse::<f64>().unwrap_or(0.0);
+                    self.update_avatar(|props| props.look_at = Some(LookAt { x, y }));
+                }
+            }
+            Message::EditLookY(v) => {
+                self.insp_look_y = v.clone();
+                if let Ok(y) = v.parse::<f64>() {
+                    let x = self.insp_look_x.parse::<f64>().unwrap_or(0.0);
+                    self.update_avatar(|props| props.look_at = Some(LookAt { x, y }));
+                }
+            }
+            Message::CycleAvatarState => {
+                self.update_avatar(|props| props.state = props.state.cycle());
+            }
+            Message::CycleAvatarMood => {
+                self.update_avatar(|props| props.mood = props.mood.cycle());
+            }
+            Message::AvatarJsonChanged(v) => self.avatar_json_draft = v,
+            Message::ImportAvatarJson => self.import_avatar_json(),
+            Message::ExportAvatarJson => self.export_avatar_json(),
             Message::KeyboardEvent(key, mods) => {
                 if self.hub.screen != 0 {
                     return Task::none();
@@ -983,6 +1113,9 @@ impl StudioApp {
                     Key::Character("p") => self.tool = CanvasTool::Pen,
                     Key::Character("t") => self.tool = CanvasTool::Text,
                     Key::Character("c") => self.tool = CanvasTool::Comment,
+                    Key::Character("m") => {
+                        let _ = self.update(Message::CreateMascot);
+                    }
                     Key::Named(Named::Delete) | Key::Named(Named::Backspace) => {
                         let _ = self.update(Message::DeleteSelected);
                     }
@@ -995,6 +1128,134 @@ impl StudioApp {
             }
         }
         Task::none()
+    }
+
+    fn update_avatar(&mut self, edit: impl FnOnce(&mut AvatarProps)) {
+        let Some(node) = self.primary_selected().cloned() else {
+            return;
+        };
+        let Some(mut props) = node.avatar.clone() else {
+            return;
+        };
+        edit(&mut props);
+        let name = node.name.clone();
+        if let Err(err) = imhotep_core::avatar::validate_avatar_props(&props, &name) {
+            self.status = err;
+            return;
+        }
+        let mut changes = Map::new();
+        changes.insert("avatar".into(), serde_json::to_value(&props).unwrap());
+        changes.insert("pathData".into(), json!(props.body_path));
+        changes.insert("fill".into(), json!(props.color));
+        self.apply_ops(
+            &[Operation::UpdateNode {
+                id: node.id,
+                changes,
+            }],
+            "Update mascot",
+        );
+    }
+
+    fn create_mascot(&mut self, preset_id: Option<String>) {
+        let presets = avatar_presets();
+        let def = preset_id
+            .as_deref()
+            .and_then(imhotep_core::preset_by_id)
+            .unwrap_or_else(|| presets[self.mascot_preset % presets.len()].clone());
+        let parent = self
+            .primary_selected()
+            .filter(|n| n.node_type == NodeType::Frame)
+            .map(|n| n.id.clone());
+        let mut node = mascot_node(
+            &def,
+            48.0,
+            48.0,
+            160.0,
+            Some(self.active_page.clone()),
+            parent,
+        );
+        let id = node.id.clone();
+        node.name = def.name.clone();
+        self.apply_ops(&[Operation::CreateNode { node }], "Create mascot");
+        self.selected.clear();
+        self.selected.insert(id);
+        self.sync_inspector();
+        self.status = format!("Mascot {}", def.name);
+    }
+
+    fn import_avatar_json(&mut self) {
+        match validate_avatar_json(&self.avatar_json_draft) {
+            Ok(def) => {
+                if self
+                    .primary_selected()
+                    .is_some_and(|n| n.node_type == NodeType::Avatar)
+                {
+                    let props = AvatarProps::from_definition(&def);
+                    self.update_avatar(|current| {
+                        let color = current.color.clone();
+                        let eye = current.eye_color.clone();
+                        let depth = current.depth;
+                        let state = current.state;
+                        let mood = current.mood;
+                        let look = current.look_at;
+                        *current = props;
+                        current.color = color;
+                        current.eye_color = eye;
+                        current.depth = depth;
+                        current.state = state;
+                        current.mood = mood;
+                        current.look_at = look;
+                    });
+                    if let Some(id) = self.selected.iter().next().cloned() {
+                        let mut changes = Map::new();
+                        changes.insert("name".into(), json!(def.name));
+                        self.apply_ops(
+                            &[Operation::UpdateNode { id, changes }],
+                            "Rename mascot",
+                        );
+                    }
+                } else {
+                    let parent = self
+                        .primary_selected()
+                        .filter(|n| n.node_type == NodeType::Frame)
+                        .map(|n| n.id.clone());
+                    let node = mascot_node(
+                        &def,
+                        48.0,
+                        48.0,
+                        160.0,
+                        Some(self.active_page.clone()),
+                        parent,
+                    );
+                    let id = node.id.clone();
+                    self.apply_ops(&[Operation::CreateNode { node }], "Import mascot");
+                    self.selected.clear();
+                    self.selected.insert(id);
+                    self.sync_inspector();
+                }
+                self.status = format!("Imported {}", def.name);
+            }
+            Err(errors) => self.status = errors.join("; "),
+        }
+    }
+
+    fn export_avatar_json(&mut self) {
+        let Some(node) = self.primary_selected() else {
+            self.status = "Select a mascot to export".into();
+            return;
+        };
+        let Some(props) = &node.avatar else {
+            self.status = "Select a mascot to export".into();
+            return;
+        };
+        let json = export_avatar_json(&props.definition(&node.name));
+        let out_dir = self.data_dir.join("exports");
+        let _ = fs::create_dir_all(&out_dir);
+        let path = out_dir.join(format!("{}.avatar.json", props.definition_id));
+        match fs::write(&path, json) {
+            Ok(()) => self.status = format!("Exported {}", path.display()),
+            Err(e) => self.status = format!("Export error: {e}"),
+        }
     }
 
     fn nudge(&mut self, dx: f64, dy: f64, big: bool) {
@@ -1601,6 +1862,7 @@ impl StudioApp {
             NodeType::Line => icons::line(12.5, icon_col).into(),
             NodeType::Arrow => icons::arrow(12.5, icon_col).into(),
             NodeType::Icon | NodeType::Image => icons::rect(12.5, icon_col).into(),
+            NodeType::Avatar => icons::ellipse(12.5, icon_col).into(),
         };
 
         let left_pad = (depth as f32) * 14.0 + 6.0;
@@ -1792,6 +2054,11 @@ impl StudioApp {
                     CanvasTool::Comment,
                     icons::comment(15.0, ic(CanvasTool::Comment)).into()
                 ),
+                rail_sep(),
+                button(icons::ellipse(15.0, p.text_secondary))
+                    .padding(7)
+                    .style(icon_button_style(p, false))
+                    .on_press(Message::CreateMascot),
             ]
             .spacing(3)
             .align_x(Alignment::Center),
@@ -2150,6 +2417,94 @@ impl StudioApp {
                             ]
                             .spacing(6),
                         );
+
+                    if n.node_type == NodeType::Avatar {
+                        let state = n
+                            .avatar
+                            .as_ref()
+                            .map(|a| a.state.as_str())
+                            .unwrap_or("idle");
+                        let mood = n
+                            .avatar
+                            .as_ref()
+                            .map(|a| a.mood.as_str())
+                            .unwrap_or("neutral");
+                        col = col
+                            .push(rule::horizontal(1).style(subtle_rule_style(p)))
+                            .push(text("Mascot").size(12).color(p.text_primary))
+                            .push(
+                                text_input("SVG path", &self.insp_avatar_path)
+                                    .on_input(Message::EditAvatarPath)
+                                    .style(flat_input_style(p))
+                                    .padding([5, 8])
+                                    .size(11.5),
+                            )
+                            .push(
+                                row![
+                                    field("Eye", &self.insp_eye_color, Message::EditEyeColor),
+                                    field("Depth", &self.insp_depth, Message::EditAvatarDepth),
+                                ]
+                                .spacing(6),
+                            )
+                            .push(
+                                row![
+                                    field("Ex", &self.insp_eye_x, Message::EditEyeX),
+                                    field("Ey", &self.insp_eye_y, Message::EditEyeY),
+                                ]
+                                .spacing(6),
+                            )
+                            .push(
+                                row![
+                                    field("Gap", &self.insp_eye_spacing, Message::EditEyeSpacing),
+                                    field("Sc", &self.insp_eye_scale, Message::EditEyeScale),
+                                ]
+                                .spacing(6),
+                            )
+                            .push(
+                                row![
+                                    button(text(state).size(11))
+                                        .padding([4, 8])
+                                        .style(pill_button_style(p, false))
+                                        .on_press(Message::CycleAvatarState),
+                                    button(text(mood).size(11))
+                                        .padding([4, 8])
+                                        .style(pill_button_style(p, false))
+                                        .on_press(Message::CycleAvatarMood),
+                                ]
+                                .spacing(6),
+                            )
+                            .push(
+                                row![
+                                    field("Lx", &self.insp_look_x, Message::EditLookX),
+                                    field("Ly", &self.insp_look_y, Message::EditLookY),
+                                ]
+                                .spacing(6),
+                            )
+                            .push(
+                                text_input("Paste open-bot-avatar JSON", &self.avatar_json_draft)
+                                    .on_input(Message::AvatarJsonChanged)
+                                    .style(flat_input_style(p))
+                                    .padding([5, 8])
+                                    .size(11.5),
+                            )
+                            .push(
+                                row![
+                                    button(text("Import").size(11))
+                                        .padding([4, 8])
+                                        .style(pill_button_style(p, false))
+                                        .on_press(Message::ImportAvatarJson),
+                                    button(text("Export").size(11))
+                                        .padding([4, 8])
+                                        .style(pill_button_style(p, false))
+                                        .on_press(Message::ExportAvatarJson),
+                                    button(text("Preset").size(11))
+                                        .padding([4, 8])
+                                        .style(pill_button_style(p, false))
+                                        .on_press(Message::CycleMascotPreset),
+                                ]
+                                .spacing(6),
+                            );
+                    }
 
                     // Flex / Auto Layout (Paper style)
                     if n.node_type == NodeType::Frame {

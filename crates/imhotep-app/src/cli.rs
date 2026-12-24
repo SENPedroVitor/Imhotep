@@ -2,10 +2,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
-use imhotep_core::{describe_document, lint_design};
+use imhotep_core::{
+    avatar_presets, describe_document, export_avatar_json, lint_design, mascot_node,
+    render_avatar_svg, validate_avatar_json, Operation,
+};
 use imhotep_export::{export_code, render_png_scaled, render_svg, CodeFormat};
 use imhotep_storage::{
-    import_figma_json, import_pen_json, import_svg, load_imhotep, save_imhotep, SqliteStore,
+    import_figma_json, import_pen_json, import_svg, load_imhotep, save_imhotep, MutateRequest,
+    SqliteStore,
 };
 
 #[derive(Subcommand)]
@@ -50,6 +54,49 @@ pub enum CliAction {
     Save { project_id: String, out: PathBuf },
     /// Faz backup online verificado do SQLite
     Backup { dest: PathBuf },
+    /// Cria, importa, exporta ou renderiza mascotes open-bot-avatar
+    Avatar {
+        #[command(subcommand)]
+        action: AvatarAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AvatarAction {
+    /// Lista presets JSON v1
+    Presets,
+    /// Cria um mascote a partir de preset
+    Create {
+        project_id: String,
+        #[arg(long, default_value = "box")]
+        preset: String,
+        #[arg(long, default_value_t = 48.0)]
+        x: f64,
+        #[arg(long, default_value_t = 48.0)]
+        y: f64,
+        #[arg(long, default_value_t = 160.0)]
+        size: f64,
+    },
+    /// Importa um JSON open-bot-avatar v1 para o projeto
+    Import {
+        project_id: String,
+        file: PathBuf,
+    },
+    /// Exporta a definição JSON v1 de um mascote
+    Export {
+        project_id: String,
+        node_id: String,
+        out: PathBuf,
+    },
+    /// Renderiza um mascote em SVG ou PNG
+    Render {
+        project_id: String,
+        node_id: String,
+        #[arg(long, default_value = "png")]
+        format: String,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
 }
 
 pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error::Error>> {
@@ -145,6 +192,93 @@ pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error:
         CliAction::Backup { dest } => {
             store.backup_to(&dest)?;
             println!("Backup verificado salvo em {}", dest.display());
+        }
+        CliAction::Avatar { action } => run_avatar(&store, action)?,
+    }
+    Ok(())
+}
+
+fn run_avatar(store: &SqliteStore, action: AvatarAction) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        AvatarAction::Presets => {
+            println!("{}", serde_json::to_string_pretty(&avatar_presets())?);
+        }
+        AvatarAction::Create {
+            project_id,
+            preset,
+            x,
+            y,
+            size,
+        } => {
+            let def = imhotep_core::preset_by_id(&preset)
+                .ok_or_else(|| format!("Preset desconhecido: {preset}"))?;
+            let rec = store.get(&project_id)?;
+            let node = mascot_node(&def, x, y, size, None, None);
+            let id = node.id.clone();
+            store.mutate(
+                &project_id,
+                &MutateRequest {
+                    base_revision: rec.revision,
+                    operation_id: imhotep_core::new_id(),
+                    author: "cli".into(),
+                    operations: Some(vec![Operation::CreateNode { node }]),
+                    restore_revision: None,
+                    spec: None,
+                },
+            )?;
+            println!("{id}");
+        }
+        AvatarAction::Import { project_id, file } => {
+            let text = fs::read_to_string(&file)?;
+            let def = validate_avatar_json(&text).map_err(|e| e.join("; "))?;
+            let rec = store.get(&project_id)?;
+            let node = mascot_node(&def, 48.0, 48.0, 160.0, None, None);
+            let id = node.id.clone();
+            store.mutate(
+                &project_id,
+                &MutateRequest {
+                    base_revision: rec.revision,
+                    operation_id: imhotep_core::new_id(),
+                    author: "cli".into(),
+                    operations: Some(vec![Operation::CreateNode { node }]),
+                    restore_revision: None,
+                    spec: None,
+                },
+            )?;
+            println!("{id}");
+        }
+        AvatarAction::Export {
+            project_id,
+            node_id,
+            out,
+        } => {
+            let rec = store.get(&project_id)?;
+            let node = rec
+                .document
+                .node(&node_id)
+                .ok_or("Nó não encontrado")?;
+            let props = node.avatar.as_ref().ok_or("O nó não é um mascote")?;
+            fs::write(&out, export_avatar_json(&props.definition(&node.name)))?;
+            println!("Exportado em {}", out.display());
+        }
+        AvatarAction::Render {
+            project_id,
+            node_id,
+            format,
+            out,
+        } => {
+            let rec = store.get(&project_id)?;
+            let node = rec
+                .document
+                .node(&node_id)
+                .ok_or("Nó não encontrado")?;
+            let props = node.avatar.as_ref().ok_or("O nó não é um mascote")?;
+            if format.eq_ignore_ascii_case("svg") {
+                fs::write(&out, render_avatar_svg(&node.name, props, Some(256.0))?)?;
+            } else {
+                fs::write(&out, render_png_scaled(&rec.document, Some(&node_id), 1.0)?)?;
+            }
+            println!("Renderizado em {}", out.display());
         }
     }
     Ok(())

@@ -239,6 +239,17 @@ fn render_node_svg(
                 }
             }
         }
+        NodeType::Avatar => {
+            if let Some(props) = node.avatar.as_ref() {
+                body.push_str(&imhotep_core::avatar_svg_fragment(
+                    &node.id,
+                    &node.name,
+                    props,
+                    r.width,
+                    r.height,
+                ));
+            }
+        }
         NodeType::Image => {
             if let Some(src) = node.src.as_deref() {
                 let _ = write!(

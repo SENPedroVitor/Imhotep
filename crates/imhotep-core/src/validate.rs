@@ -171,14 +171,24 @@ pub fn validate_document(mut doc: Document) -> CoreResult<Document> {
                 _ => return Err(CoreError::bad_request("Ícone não suportado")),
             }
         }
+        if n.node_type == NodeType::Avatar {
+            let Some(props) = &n.avatar else {
+                return Err(CoreError::bad_request("Mascote sem definição open-bot-avatar"));
+            };
+            if let Err(msg) = crate::avatar::validate_avatar_props(props, &n.name) {
+                return Err(CoreError::bad_request(msg));
+            }
+        }
         if n.node_type == NodeType::Path {
             match &n.path_data {
                 Some(d) if is_valid_path_data(d) => {}
                 _ => return Err(CoreError::bad_request("Caminho vetorial inválido")),
             }
-        } else if let Some(d) = &n.path_data {
-            if !is_valid_path_data(d) {
-                return Err(CoreError::bad_request("Caminho vetorial inválido"));
+        } else if n.node_type != NodeType::Avatar {
+            if let Some(d) = &n.path_data {
+                if !is_valid_path_data(d) {
+                    return Err(CoreError::bad_request("Caminho vetorial inválido"));
+                }
             }
         }
         if n.path_width.is_some() != n.path_height.is_some() {

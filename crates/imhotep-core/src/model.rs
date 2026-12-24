@@ -444,6 +444,7 @@ pub enum NodeType {
     Polygon,
     Star,
     Arrow,
+    Avatar,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -713,6 +714,9 @@ pub struct Node {
     pub star_inner_ratio: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot_name: Option<String>,
+    /// open-bot-avatar runtime props. Absent on every older document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<crate::avatar::AvatarProps>,
 }
 
 impl Node {
@@ -774,6 +778,7 @@ impl Node {
             polygon_sides: None,
             star_inner_ratio: None,
             slot_name: None,
+            avatar: None,
         }
     }
 
@@ -865,6 +870,23 @@ impl Node {
         n.fill = Some("none".into());
         n.stroke = Some("#565BFF".into());
         n.stroke_width = Some(2.0);
+        n
+    }
+
+    pub fn new_avatar(
+        name: impl Into<String>,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        props: crate::avatar::AvatarProps,
+    ) -> Self {
+        let mut n = Self::base(NodeType::Avatar, name, x, y, w, h);
+        n.fill = Some(props.color.clone());
+        n.path_data = Some(props.body_path.clone());
+        n.path_width = Some(100.0);
+        n.path_height = Some(100.0);
+        n.avatar = Some(props);
         n
     }
 
