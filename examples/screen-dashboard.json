@@ -1,0 +1,147 @@
+{
+  "name": "Nino — Conferência (dados fictícios)",
+  "width": 1060,
+  "height": 674,
+  "background": "#F7F8F6",
+  "padding": 24,
+  "gap": 16,
+  "elements": [
+    {
+      "kind": "text",
+      "text": "CONT SANTOS / NINO · DADOS FICTÍCIOS",
+      "color": "#59675F",
+      "fontSize": 12
+    },
+    {
+      "kind": "heading",
+      "text": "Conferência de notas fiscais",
+      "color": "#17291F",
+      "fontSize": 30
+    },
+    {
+      "kind": "row",
+      "gap": 16,
+      "elements": [
+        {
+          "kind": "column",
+          "name": "Menu",
+          "width": 180,
+          "fill": "#ECEFEA",
+          "radius": 12,
+          "padding": 18,
+          "minHeight": 455,
+          "elements": [
+            {
+              "kind": "heading",
+              "text": "Nino",
+              "fontSize": 22,
+              "color": "#234D3B"
+            },
+            { "kind": "text", "text": "Visão geral", "color": "#486054" },
+            {
+              "kind": "column",
+              "padding": 10,
+              "fill": "#DCE7DC",
+              "radius": 8,
+              "elements": [
+                {
+                  "kind": "text",
+                  "text": "Conferência",
+                  "color": "#234D3B",
+                  "fontSize": 14
+                }
+              ]
+            },
+            { "kind": "text", "text": "Documentos", "color": "#486054" },
+            { "kind": "text", "text": "Histórico", "color": "#486054" }
+          ]
+        },
+        {
+          "kind": "column",
+          "name": "Revisão",
+          "gap": 16,
+          "elements": [
+            {
+              "kind": "grid",
+              "name": "Indicadores",
+              "columns": 3,
+              "gap": 12,
+              "elements": [
+                {
+                  "kind": "card",
+                  "name": "Importadas",
+                  "text": "24\nImportadas",
+                  "height": 92,
+                  "fill": "#FFFFFF"
+                },
+                {
+                  "kind": "card",
+                  "name": "Conferidas",
+                  "text": "21\nConferidas",
+                  "height": 92,
+                  "fill": "#FFFFFF"
+                },
+                {
+                  "kind": "card",
+                  "name": "Pendentes",
+                  "text": "3\nPendentes",
+                  "height": 92,
+                  "fill": "#FFFFFF"
+                }
+              ]
+            },
+            {
+              "kind": "column",
+              "name": "Documentos",
+              "padding": 18,
+              "fill": "#FFFFFF",
+              "radius": 12,
+              "elements": [
+                {
+                  "kind": "heading",
+                  "text": "Documentos para revisar",
+                  "fontSize": 19
+                },
+                {
+                  "kind": "text",
+                  "text": "3 inconsistências encontradas na validação.",
+                  "fontSize": 13
+                },
+                {
+                  "kind": "table",
+                  "name": "Notas",
+                  "headers": ["Nota", "Fornecedor", "Divergência", "Status"],
+                  "columnWidths": [88, null, null, 90],
+                  "rowHeight": 42,
+                  "rows": [
+                    ["04821", "Horizonte Ltda.", "Valor total", "Pendente"],
+                    [
+                      "04823",
+                      "Comercial Exemplo",
+                      "CFOP divergente",
+                      "Pendente"
+                    ],
+                    ["04829", "Empresa Modelo", "Data de emissão", "Pendente"]
+                  ]
+                },
+                {
+                  "kind": "button",
+                  "text": "Revisar notas",
+                  "height": 44,
+                  "fill": "#234D3B",
+                  "component": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "text",
+      "fontSize": 11,
+      "color": "#59675F",
+      "text": "Protótipo local · interface de demonstração"
+    }
+  ]
+}

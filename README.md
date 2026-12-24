@@ -144,7 +144,15 @@ Ferramentas: `get_design_system`, `list_agents`, `agent_heartbeat`, `claim_frame
 }
 ```
 
-Kinds: `heading`, `text`, `button`, `input`, `card`, `image`, `divider` e `spacer`, empilhados com `padding` e `gap` configuráveis. A tela entra à direita dos frames existentes. Exemplo completo em [`examples/screen-login.json`](examples/screen-login.json).
+Kinds legados: `heading`, `text`, `button`, `input`, `card`, `image`, `divider` e `spacer`, empilhados com `padding` e `gap` configuráveis. O formato anterior continua válido. A tela entra à direita dos frames da página selecionada (opcionalmente `pageId`; padrão: primeira página). Exemplo completo em [`examples/screen-login.json`](examples/screen-login.json).
+
+**Composição editável:** use grupos aninhados `row` (filhos lado a lado, `width` fixo opcional, demais dividem a largura), `column` (pilha), `grid` (`columns` iguais por linha) e `table` (`headers`, `rows`, `columnWidths` com `null` para flexível, `rowHeight`). Os grupos aceitam `fill`, `radius`, `padding`, `gap`, `minHeight` e `component: true` para registrar o conjunto como um componente reutilizável. Use o mesmo `{ "componentId": "..." }` para reutilizá-lo. Grupos são frames e células são textos editáveis, não uma imagem achatada. A tabela é visual, não uma planilha conectada a dados. Omitir `height` ajusta a tela composta ao conteúdo (mínimo de 844px); dimensões explícitas insuficientes retornam erro. Trabalhe com rótulos curtos e valide o render quando alterar tamanhos; não há reflow tipográfico completo. Limites: 10 níveis aninhados e 200 operações por lote.
+
+Exemplo em [`examples/screen-dashboard.json`](examples/screen-dashboard.json). Após criar, use `render_frame` para obter a prévia e `lint_design` para detectar problemas. O contraste considera a ordem real de pintura e camadas sólidas, mas fundos mistos, imagens, transparência e rotação podem gerar **aviso de contraste indeterminado** (exigem inspeção visual). `lint.ok` indica somente ausência de erros detectados, não certificação WCAG.
+
+Em `apply_patch`, filhos novos sem `pageId` herdam a página do frame pai. Reparent na mesma página não exige repeti-la; para uma mudança intencional de página, informe o destino explicitamente no elemento e em seus descendentes no mesmo lote. O documento continua rejeitando relações cruzadas entre páginas. Instâncias de componentes adotam a página do destino.
+
+`export_code` em React/TSX ou Tailwind/TSX exporta **componentes visuais**; não cria validações fiscais, estado, persistência, APIs ou lógica de negócio. O HTML pode incluir navegação e animações do protótipo, mas não é um sistema funcional por si só.
 
 ## CLI
 

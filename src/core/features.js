@@ -21,6 +21,18 @@ export function validateFeatures(doc) {
     pages.add(p.id);
   }
   const nodes = new Map(doc.nodes.map((n) => [n.id, n]));
+  // A missing page belongs to the parent, not to the first page. Resolve the
+  // entire tree before checking it; children need not precede their parents in
+  // the persisted paint order. Explicit pages remain authoritative and an
+  // accidental cross-page reparent is rejected.
+  const resolvePage = (n) => {
+    if (n.pageId == null)
+      n.pageId = n.parentId
+        ? resolvePage(nodes.get(n.parentId))
+        : doc.pages[0].id;
+    return n.pageId;
+  };
+  for (const n of doc.nodes) resolvePage(n);
   for (const n of doc.nodes) {
     for (const key of ["wrap", "clip"])
       if (n[key] !== undefined)
@@ -60,12 +72,11 @@ export function validateFeatures(doc) {
           ),
         "Constraints inválidos",
       );
-    n.pageId ??= doc.pages[0].id;
     assert(pages.has(n.pageId), "Página do elemento não existe");
     if (n.parentId)
       assert(
         nodes.get(n.parentId)?.pageId === n.pageId,
-        "Pai em página diferente",
+        `Pai em página diferente: "${n.name}" (${n.id}) está em "${n.pageId}", mas o pai está em "${nodes.get(n.parentId)?.pageId}". Para mover de página, informe pageId do destino explicitamente no elemento e nos seus descendentes.`,
       );
     if (n.rotation !== undefined)
       assert(
@@ -466,7 +477,14 @@ export function applyFeature(doc, op) {
       n.id = mapping.get(original.id);
       n.parentId =
         original === source ? op.parentId : mapping.get(original.parentId);
-      n.pageId = op.pageId || source.pageId;
+      // Component definitions may live on another page. Copies belong to
+      // their destination; validateFeatures resolves an omitted parent page.
+      n.pageId =
+        op.pageId ??
+        (op.parentId
+          ? doc.nodes.find((n) => n.id === op.parentId)?.pageId
+          : source.pageId);
+      if (n.pageId === undefined) delete n.pageId;
       n.sourceId = original.id;
       delete n.componentMain;
       delete n.componentId;
