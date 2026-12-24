@@ -2,7 +2,7 @@ import { isRecord } from '@open-pencil/std/records'
 export type JSONPrimitive = null | boolean | number | string
 export type JSONValue = JSONPrimitive | JSONValue[] | { [key: string]: JSONValue }
 
-export const HARNESS_ADAPTER_IDS = ['codex'] as const
+export const HARNESS_ADAPTER_IDS = ['codex','claude','opencode'] as const
 export const HARNESS_SANDBOX_IDS = ['read-only'] as const
 
 export type HarnessAdapterID = (typeof HARNESS_ADAPTER_IDS)[number]

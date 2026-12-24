@@ -95,7 +95,7 @@ Os pacotes portáteis incluem o motor em engine/scripts/design-jsx.js. Em desenv
 
 Arraste um arquivo para a janela ou execute `imhotep cli import pagina.html --width 390 --height 844` ou `imhotep cli import tela.fig`. Cada importação cria um projeto. O leitor HTML usa layout estático offline, sem executar scripts ou baixar recursos. O leitor FIG/Kiwi converte páginas, quadros, formas básicas, texto e preenchimentos sólidos. Vetores complexos, componentes, efeitos, imagens e fontes podem perder detalhes. Os conversores limitam a entrada a 32 MiB e o resultado a 2.000 camadas.
 
-Para edição concorrente, chame `collab_state` com projectId e aplique o update base64 a um novo Y.Doc usando Y.applyUpdate. Guarde Y.encodeStateVector(doc) antes de editar. No mapa fields, altere chaves existentes como `camada-1:x` com valores em JSON.stringify. Codifique Y.encodeStateAsUpdate(doc, vetor) em base64. Envie até 32 deltas da mesma base para `collab_merge` com projectId, author, operationId, baseRevision e updates. Alterações independentes preservam edições locais. Conflitos com alterações locais no mesmo campo exigem nova leitura. Atualize a base após cada lote. Use apply_patch para mudar a estrutura. A ponte HTTP só permite a escrita com IMHOTEP_ALLOW_EDITS=1. O transporte é MCP, sem servidor de salas Yjs.
+Para edição concorrente, chame `collab_state` com projectId e aplique o update base64 a um novo Y.Doc usando Y.applyUpdate. Guarde Y.encodeStateVector(doc) antes de editar. No mapa fields, altere chaves existentes como `camada-1:x` com valores em JSON.stringify. Codifique Y.encodeStateAsUpdate(doc, vetor) em base64. Envie até 32 deltas da mesma base para `collab_merge` com projectId, author, operationId, baseRevision e updates. Alterações independentes preservam edições locais. Conflitos com alterações locais no mesmo campo exigem nova leitura. Atualize a base após cada lote. Use apply_patch para mudar a estrutura. A ponte HTTP só permite a escrita com IMHOTEP_ALLOW_EDITS=1. O transporte é MCP, com notificações opcionais por WebSocket.
 
 ## Sessões do Codex
 
@@ -106,4 +106,22 @@ echo "Analise o layout" | imhotep cli harness ID_DO_PROJETO --session studio
 imhotep cli harness ID_DO_PROJETO --session studio --forget
 ```
 
-Repita o primeiro comando com outra mensagem para retomar a conversa. O Harness chama codex exec em modo read-only para o sistema de arquivos e emite eventos JSON por linha. As permissões das ferramentas MCP são independentes. O prompt segue para o provedor configurado no Codex. O Imhotep guarda a referência local da conversa por projeto e sessão. O segundo comando apaga apenas essa referência. O Harness inicia por comando explícito e não assume sessões SSH ou do aplicativo Codex.
+Repita o primeiro comando com outra mensagem para retomar a conversa. No modo Codex, o Harness chama codex exec em modo read-only para o sistema de arquivos e emite eventos JSON por linha. As permissões das ferramentas MCP são independentes. O prompt segue para o provedor configurado no Codex. O Imhotep guarda a referência local da conversa por projeto e sessão. O segundo comando apaga apenas essa referência. O Harness inicia por comando explícito e não assume sessões SSH ou do aplicativo Codex.
+
+## Kendrick e trabalho ao vivo
+
+Abra um projeto, clique em **Kendrick** no topo do editor e escolha uma CLI autenticada no PATH. A lista pode ser atualizada em **Agentes**. Cada envio inicia ou retoma a sessão do projeto com a configuração MCP local passada ao processo. A conversa exibida fica em memória. A referência de retomada é persistente e separada por projeto, agente e nome de sessão. O provedor pode armazenar o histórico. As permissões e os custos dependem da CLI escolhida.
+
+A CLI também aceita `--agent claude` ou `--agent opencode` em `cli harness`. O modo padrão é `--agent codex`. A conexão não depende de registro global e não reutiliza terminais SSH arbitrários. Os cursores seguem as chamadas agent_cursor e a última camada de cada prévia JSX.
+
+Em **Web**, pesquise no Pinterest ou abra uma página e clique em **Criar canvas**. A captura local lê textos e fundos da área visível após o JavaScript da página ter rodado. Ignora campos de formulário, iframes, imagens e conteúdo editável. Revise qualquer conteúdo privado antes de compartilhá-lo com agentes. A busca do agente usa search_pinterest e depende do acesso permitido pelo site.
+
+Em **Componentes**, insira instâncias dos quadros principais e variantes. No inspetor de um componente, **Criar variante** duplica a árvore como outro componente da família. Edite o nome e as propriedades da nova variante. Na camada de instância, **Restaurar propriedades** retoma a herança dos campos alterados, preservando a posição da raiz.
+
+### Salas da ponte
+
+Com a ponte HTTP em execução, abra `ws://127.0.0.1:4874/rooms/ID_DO_PROJETO` usando o mesmo cabeçalho Authorization Bearer da ponte em um cliente nativo sem Origin. A porta pode ser configurada por IMHOTEP_PORT. Os eventos ready, joined e left identificam conexões efêmeras. As chamadas MCP HTTP bem-sucedidas enviam cursor, draft e changed. Ao receber changed, releia collab_state. Edições locais feitas fora da ponte exigem nova consulta. A sala não transporta o documento. O token concede acesso à ponte inteira. Para acesso externo use um proxy autenticado com TLS. Execute `bun run verify:live` com IMHOTEP_BIN definido e Chromium disponível para testar localmente.
+
+### Atualizações portáteis
+
+Em **Agentes**, ative **Baixar atualizações ao iniciar** para consultar a última release estável pública do GitHub. É necessário publicar uma release vX.Y.Z com o pacote da plataforma e digest SHA-256 fornecido pelo GitHub. Artefatos de workflow por si só não entram no canal. O app valida tamanho e hash antes de salvar em data/updates. Para instalar, extraia em uma pasta nova e abra o novo executável com --data-dir apontando para a pasta de dados anterior. O download é opcional e não substitui arquivos do editor aberto.

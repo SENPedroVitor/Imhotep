@@ -10,6 +10,7 @@ for (const name of [
   "scripts/browser.mjs",
   "scripts/native-browser.mjs",
   "scripts/studio-http.mjs",
+  "scripts/update.mjs",
   "node_modules/playwright-core",
 ]) {
   await cp(name, join(dest, "engine", name), {

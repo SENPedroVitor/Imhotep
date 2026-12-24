@@ -52,6 +52,7 @@ use crate::theme::{
 enum SidebarTab {
     Design,
     Components,
+    Kendrick,
     Theme,
 }
 
@@ -83,6 +84,8 @@ enum Message {
     BooleanOp(BooleanKind),
     AlignSelected(AlignAxis),
     CreateComponent,
+    NewVariant(String),
+    ResetProperties(String),
     InstantiateComponent(String),
     ApplyThemeMode(String),
     // Inspector field updates
@@ -344,7 +347,8 @@ impl StudioApp {
             status: "MCP pronto".into(),
         };
         app.sync_inspector();
-        (app, Task::none())
+        let startup = hub::check_update(app.data_dir.clone());
+        (app, startup)
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -678,6 +682,96 @@ impl StudioApp {
                     }
                 }
             }
+            Message::NewVariant(id) => {
+                if let Some(src) = self
+                    .document
+                    .node(&id)
+                    .filter(|n| n.component_main == Some(true))
+                {
+                    let set = src.component_set_id.clone().unwrap_or_else(new_id);
+                    let count = self
+                        .document
+                        .nodes
+                        .iter()
+                        .filter(|n| {
+                            n.component_main == Some(true)
+                                && n.component_set_id.as_ref() == Some(&set)
+                        })
+                        .count()
+                        .max(1);
+                    let mut ops = vec![];
+                    if src.component_set_id.is_none() {
+                        let mut changes = Map::new();
+                        changes.insert("componentSetId".into(), json!(set));
+                        changes.insert("variant".into(), json!("Base"));
+                        ops.push(Operation::UpdateNode {
+                            id: id.clone(),
+                            changes,
+                        });
+                    }
+                    let right = self
+                        .document
+                        .nodes
+                        .iter()
+                        .filter(|n| {
+                            n.id == id
+                                || (n.component_set_id.as_ref() == Some(&set)
+                                    && n.component_main == Some(true)
+                                    && n.parent_id == src.parent_id)
+                        })
+                        .map(|n| n.x + n.width)
+                        .fold(src.x + src.width, f64::max);
+                    let mut queue = vec![(src.clone(), src.parent_id.clone())];
+                    while let Some((mut n, parent)) = queue.pop() {
+                        let old = n.id.clone();
+                        n.id = new_id();
+                        n.parent_id = parent;
+                        if old == id {
+                            n.x = right + 32.;
+                            n.variant = Some(format!("Variante {}", count + 1));
+                            n.component_set_id = Some(set.clone());
+                        }
+                        for child in self
+                            .document
+                            .nodes
+                            .iter()
+                            .rev()
+                            .filter(|v| v.parent_id.as_ref() == Some(&old))
+                        {
+                            queue.push((child.clone(), Some(n.id.clone())))
+                        }
+                        ops.push(Operation::CreateNode { node: n });
+                    }
+                    self.apply_ops(&ops, "Criar variante");
+                }
+            }
+            Message::ResetProperties(id) => {
+                if let Some(n) = self.document.node(&id) {
+                    if let Some(src) = n.source_id.as_deref().and_then(|s| self.document.node(s)) {
+                        let source = json!(src);
+                        let mut changes = Map::new();
+                        for k in &n.instance_overrides {
+                            if !matches!(
+                                k.as_str(),
+                                "id" | "sourceId"
+                                    | "componentId"
+                                    | "pageId"
+                                    | "parentId"
+                                    | "componentMain"
+                                    | "instanceOverrides"
+                            ) && !(n.component_id.is_some() && matches!(k.as_str(), "x" | "y"))
+                            {
+                                changes.insert(k.clone(), source[k].clone());
+                            }
+                        }
+                        changes.insert("instanceOverrides".into(), json!([]));
+                        self.apply_ops(
+                            &[Operation::UpdateNode { id, changes }],
+                            "Restaurar propriedades",
+                        );
+                    }
+                }
+            }
             Message::CreateComponent => {
                 if let Some(id) = self.selected.iter().next().cloned() {
                     self.apply_ops(&[Operation::CreateComponent { id }], "Criar componente");
@@ -921,6 +1015,9 @@ impl StudioApp {
             }
             Message::Tick => {
                 self.hub_tick();
+                if let Some(id) = self.hub.imported.take() {
+                    return self.update(Message::SwitchProject(id));
+                }
                 self.presence.tick();
                 if self.motion_playing {
                     self.motion_time_ms = (self.motion_time_ms + 16.)
@@ -1653,6 +1750,12 @@ impl StudioApp {
                     .on_press(Message::Hub(hub::HubMsg::Go(i))),
             );
         }
+        tabs = tabs.push(
+            button(text("Kendrick").size(12))
+                .padding([5, 7])
+                .style(tab_style(p, self.sidebar_tab == SidebarTab::Kendrick))
+                .on_press(Message::SelectSidebarTab(SidebarTab::Kendrick)),
+        );
         for proj in self.projects.iter().filter(|p| p.id == self.project_id) {
             let active = proj.id == self.project_id;
             let tab_btn = button(
@@ -1884,6 +1987,7 @@ impl StudioApp {
                     body = self.push_layer_tree(body, root, 0, p);
                 }
             }
+            SidebarTab::Kendrick => body = body.push(self.kendrick(p)),
             SidebarTab::Components => {
                 body = body.push(
                     container(
@@ -1913,7 +2017,8 @@ impl StudioApp {
                     body = body.push(
                         row![
                             icons::component(13.0, p.accent),
-                            text(&c.name).size(12),
+                            text(format!("{} {}", c.name, c.variant.as_deref().unwrap_or("")))
+                                .size(12),
                             space::horizontal(),
                             button(text("Inserir").size(11.5))
                                 .padding([3, 8])
@@ -3236,7 +3341,22 @@ impl StudioApp {
                             .align_y(Alignment::Center),
                         );
 
-                    if n.node_type == NodeType::Frame && n.component_main != Some(true) {
+                    if n.component_main == Some(true) {
+                        col = col.push(
+                            button(text("Criar variante").size(12))
+                                .on_press(Message::NewVariant(n.id.clone())),
+                        );
+                    }
+                    if n.source_id.is_some() && !n.instance_overrides.is_empty() {
+                        col = col.push(
+                            button(text("Restaurar propriedades").size(12))
+                                .on_press(Message::ResetProperties(n.id.clone())),
+                        );
+                    }
+                    if n.node_type == NodeType::Frame
+                        && n.component_main != Some(true)
+                        && n.source_id.is_none()
+                    {
                         col = col.push(
                             button(
                                 row![
@@ -3521,6 +3641,54 @@ impl StudioApp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn variants_and_restored_instances_follow_main() {
+        let dir = std::env::temp_dir().join(format!("studio-{}", new_id()));
+        let (mut app, _) = StudioApp::new(dir.clone());
+        let id = app.primary_selected().unwrap().id.clone();
+        let _ = app.update(Message::CreateComponent);
+        let _ = app.update(Message::NewVariant(id.clone()));
+        let set = app
+            .document
+            .node(&id)
+            .unwrap()
+            .component_set_id
+            .clone()
+            .unwrap();
+        assert_eq!(
+            app.document
+                .nodes
+                .iter()
+                .filter(|n| n.component_set_id.as_ref() == Some(&set))
+                .count(),
+            2
+        );
+        let _ = app.update(Message::InstantiateComponent(id.clone()));
+        let instance = app.primary_selected().unwrap().id.clone();
+        app.update_selected_field("radius", json!(13));
+        assert!(!app
+            .document
+            .node(&instance)
+            .unwrap()
+            .instance_overrides
+            .is_empty());
+        let _ = app.update(Message::ResetProperties(instance.clone()));
+        assert!(app
+            .document
+            .node(&instance)
+            .unwrap()
+            .instance_overrides
+            .is_empty());
+        let mut changes = Map::new();
+        changes.insert("radius".into(), json!(25));
+        app.apply_ops(&[Operation::UpdateNode { id, changes }], "Teste");
+        assert_eq!(
+            json!(app.document.node(&instance).unwrap())["radius"].as_f64(),
+            Some(25.)
+        );
+        drop(app);
+        fs::remove_dir_all(dir).unwrap();
+    }
     use super::*;
 
     #[test]

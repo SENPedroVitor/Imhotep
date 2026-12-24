@@ -28,6 +28,84 @@ for await (const line of input) {
   let msg;
   try {
     msg = JSON.parse(line);
+    if (msg.cmd === "capture") {
+      // Read the rendered viewport only. Never serialize form values or scripts.
+      const html = await tab.page.evaluate(() => {
+        const output = document.createElement("section");
+        const append = (r, s, text) => {
+          if (
+            r.right <= 0 ||
+            r.bottom <= 0 ||
+            r.left >= innerWidth ||
+            r.top >= innerHeight ||
+            !r.width ||
+            !r.height
+          )
+            return;
+          if (output.childElementCount >= 850)
+            throw Error("Página muito complexa");
+          const el = document.createElement("div");
+          Object.assign(el.style, {
+            position: "absolute",
+            left: r.left + "px",
+            top: r.top + "px",
+            width: r.width + "px",
+            height: r.height + "px",
+          });
+          if (text) {
+            el.textContent = text.slice(0, 2048);
+            Object.assign(el.style, {
+              color: s.color,
+              fontSize: s.fontSize,
+              fontWeight: s.fontWeight,
+              lineHeight: s.lineHeight,
+            });
+          } else
+            Object.assign(el.style, {
+              backgroundColor: s.backgroundColor,
+              borderRadius: s.borderRadius,
+            });
+          output.append(el);
+        };
+        const visit = (el) => {
+          if (
+            el.matches("script,style,noscript,textarea,select,input,iframe") ||
+            el.isContentEditable
+          )
+            return;
+          const s = getComputedStyle(el);
+          if (
+            s.display === "none" ||
+            s.visibility === "hidden" ||
+            s.opacity === "0"
+          )
+            return;
+          if (s.backgroundColor !== "rgba(0, 0, 0, 0)")
+            append(el.getBoundingClientRect(), s);
+          for (const child of el.childNodes) {
+            if (child.nodeType === 1) visit(child);
+            else if (child.nodeType === 3 && child.textContent.trim()) {
+              const range = document.createRange();
+              range.selectNodeContents(child);
+              append(
+                range.getBoundingClientRect(),
+                s,
+                child.textContent.trim(),
+              );
+            }
+          }
+        };
+        visit(document.body);
+        if (!output.children.length) throw Error("Sem conteúdo visível");
+        return (
+          "<!DOCTYPE html><body style='margin:0'>" +
+          output.innerHTML +
+          "</body>"
+        );
+      });
+      await send({ html });
+      continue;
+    }
     const request = { ...msg, w: 1120, h: 640 };
     if (msg.query) {
       request.cmd = "go";

@@ -1,0 +1,122 @@
+import { check } from "./update.mjs";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { execFileSync } from "node:child_process";
+const dir = await mkdtemp(join(tmpdir(), "studio-"));
+const bin = process.env.IMHOTEP_BIN;
+const processes = [];
+function worker(name, env = {}) {
+  const child = Bun.spawn([process.execPath, "scripts/" + name + ".mjs", bin], {
+    env: { ...process.env, ...env },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  processes.push(child);
+  const lines = createInterface({
+    input: require("node:stream").Readable.fromWeb(child.stdout),
+  })[Symbol.asyncIterator]();
+  return async (msg) => {
+    if (msg) {
+      child.stdin.write(JSON.stringify(msg) + "\n");
+      await child.stdin.flush();
+    }
+    return (await lines.next()).value;
+  };
+}
+const web = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: () =>
+    new Response(
+      '<body><input value="private"><script>document.body.append("Dinâmico")</script>',
+      { headers: { "content-type": "text/html;charset=utf-8" } },
+    ),
+});
+try {
+  const browser = worker("native-browser");
+  assert(JSON.parse(await browser({ cmd: "go", url: web.url.href })).png);
+  const { html } = JSON.parse(await browser({ cmd: "capture" }));
+  assert(html.includes("Dinâmico") && !html.includes("private"));
+  const file = join(dir, "test.html");
+  await writeFile(file, html);
+  const project = JSON.parse(
+    execFileSync(bin, ["--data-dir", dir, "cli", "import", file]),
+  );
+  assert(project.document.nodes.some((n) => n.text === "Dinâmico"));
+  const token = randomUUID();
+  const bridge = worker("studio-http", {
+    IMHOTEP_DATA_DIR: dir,
+    IMHOTEP_PORT: "0",
+    IMHOTEP_BRIDGE_TOKEN: token,
+  });
+  const url = await bridge();
+  const headers = { Authorization: "Bearer " + token };
+  assert.equal((await fetch(url)).status, 401);
+  const socket = new WebSocket(
+    url.replace("http:", "ws:").replace("/mcp", "/rooms/" + project.id),
+    { headers },
+  );
+  const next = () =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error("timeout socket")), 4000);
+      socket.onmessage = (e) => {
+        clearTimeout(timer);
+        resolve(JSON.parse(e.data));
+      };
+      socket.onerror = reject;
+    });
+  assert.equal((await next()).type, "ready");
+  const cursor = next();
+  const res = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      id: 1,
+      jsonrpc: "2.0",
+      method: "tools/call",
+      params: {
+        name: "agent_cursor",
+        arguments: {
+          author: "test",
+          projectId: project.id,
+          nodeId: "html-root",
+        },
+      },
+    }),
+  });
+  assert(!(await res.json()).result.isError);
+  assert.equal((await cursor).type, "cursor");
+  socket.close();
+  const data = "verified";
+  const asset = {
+    name:
+      process.platform === "win32"
+        ? "imhotep-windows-x64.zip"
+        : "imhotep-linux-x64.tar.gz",
+    size: data.length,
+    digest: "sha256:" + createHash("sha256").update(data).digest("hex"),
+  };
+  const mock = async (url) =>
+    url.includes("api.github")
+      ? Response.json({ tag_name: "v2.0.0", assets: [asset] })
+      : new Response(data);
+  assert.match(await check(dir, "1.0.0", mock), /pronta/);
+  asset.digest = "sha256:" + "0".repeat(64);
+  await assert.rejects(check(dir, "1.0.0", mock), /descartado/);
+  console.log(
+    "Captura dinâmica, privacidade de campos, sala autenticada, cursor e atualização OK",
+  );
+} finally {
+  web.stop(true);
+  for (const p of processes) {
+    p.stdin.end();
+    if ((await Promise.race([p.exited, Bun.sleep(500).then(() => -1)])) === -1)
+      p.kill();
+  }
+  await rm(dir, { force: true, recursive: true });
+}

@@ -14,7 +14,13 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub(super) enum HubMsg {
+    Auto,
+    Checked(String),
     Go(u8),
+    Agent(String),
+    Prompt(String),
+    Ask,
+    Answered(String, String, String),
     Address(String),
     Type(String),
     Web(&'static str),
@@ -35,7 +41,10 @@ struct Draft {
 }
 
 pub(super) struct Hub {
+    pub imported: Option<String>,
     draft: Option<Draft>,
+    update_status: String,
+    updates: bool,
     pub screen: u8,
     previews: HashMap<String, (i64, iced::widget::svg::Handle)>,
     pub cursors: HashMap<String, (f64, f64, f64, f64, Instant)>,
@@ -48,6 +57,10 @@ pub(super) struct Hub {
     client: String,
     skill: usize,
     agents: Vec<String>,
+    agent: String,
+    prompt: String,
+    running: bool,
+    logs: HashMap<(String, String), Vec<(bool, String)>>,
     send: mpsc::SyncSender<Value>,
     recv: mpsc::Receiver<Value>,
     last: Instant,
@@ -55,7 +68,7 @@ pub(super) struct Hub {
     busy: bool,
     config: String,
 }
-fn browser_loop(rx: mpsc::Receiver<Value>, tx: mpsc::Sender<Value>) {
+fn browser_loop(data: PathBuf, rx: mpsc::Receiver<Value>, tx: mpsc::Sender<Value>) {
     let base = env::current_exe().unwrap().parent().unwrap().join("engine");
     let mut child = None;
     for msg in rx {
@@ -99,6 +112,22 @@ fn browser_loop(rx: mpsc::Receiver<Value>, tx: mpsc::Sender<Value>) {
             }
             json!({"id":msg["id"],"error":e})
         });
+        let reply = if let Some(html) = reply["html"].as_str() {
+            let import = || -> Result<String, String> {
+                let doc = imhotep_mcp::import_source(html.as_bytes(), "html", 1120, 640)?;
+                let store = SqliteStore::open(&data).map_err(|e| e.to_string())?;
+                store
+                    .create("Captura web", Some(doc))
+                    .map(|r| r.id)
+                    .map_err(|e| e.to_string())
+            };
+            match import() {
+                Ok(id) => json!({"imported":id,"title":"Captura criada"}),
+                Err(e) => json!({"error":e}),
+            }
+        } else {
+            reply
+        };
         if tx.send(reply).is_err() {
             break;
         }
@@ -184,11 +213,14 @@ impl Hub {
     pub fn new(data: &Path) -> Self {
         let (send, rx) = mpsc::sync_channel(4);
         let (tx, recv) = mpsc::channel();
-        std::thread::spawn(move || browser_loop(rx, tx));
+        let data_dir = data.to_owned();
+        std::thread::spawn(move || browser_loop(data_dir, rx, tx));
         let args = command_args(data);
         let config =
             json!({"mcpServers":{"imhotep":{"command":args[0],"args":&args[1..]}}}).to_string();
         Self {
+            update_status: String::new(),
+            updates: data.join("auto-download").is_file(),
             screen: 1,
             previews: HashMap::new(),
             address: String::new(),
@@ -198,11 +230,16 @@ impl Hub {
             image: None,
             note: String::new(),
             client: "Aguardando cliente MCP".into(),
+            agent: clients().into_iter().next().unwrap_or_default(),
             agents: clients(),
+            prompt: String::new(),
+            running: false,
+            logs: HashMap::new(),
             send,
             recv,
             last: Instant::now(),
             poll: Instant::now(),
+            imported: None,
             draft: None,
             busy: false,
             config,
@@ -270,6 +307,7 @@ impl StudioApp {
         let h = &mut self.hub;
         h.cursors.retain(|_, v| v.4.elapsed().as_secs() < 5);
         if let Ok(v) = h.recv.try_recv() {
+            h.imported = v["imported"].as_str().map(String::from);
             h.busy = false;
             h.note = v["error"]
                 .as_str()
@@ -370,6 +408,17 @@ impl StudioApp {
                             continue;
                         };
                         let layout = compute_layout(&document);
+                        if let Some(rect) = document.nodes.last().and_then(|n| layout.get(&n.id)) {
+                            h.cursor(
+                                v["author"]
+                                    .as_str()
+                                    .unwrap_or("Kendrick")
+                                    .chars()
+                                    .take(32)
+                                    .collect(),
+                                rect,
+                            );
+                        }
                         Some(Arc::new(imhotep_canvas::DesignPreview { document, layout }))
                     };
                     h.draft = Some(Draft {
@@ -406,11 +455,63 @@ impl StudioApp {
     pub(super) fn hub_event(&mut self, msg: HubMsg) -> Task<Message> {
         let h = &mut self.hub;
         match msg {
+            Checked(s) => h.update_status = s,
+            Auto => {
+                let path = self.data_dir.join("auto-download");
+                if h.updates {
+                    if fs::remove_file(path).is_ok() {
+                        h.updates = false;
+                        h.update_status.clear()
+                    }
+                } else if fs::write(path, b"enabled").is_ok() {
+                    h.updates = true;
+                    h.update_status = "Buscando versão…".into();
+                    return check_update(self.data_dir.clone());
+                } else {
+                    h.update_status = "Falha ao salvar preferência".into()
+                }
+            }
             Go(i) => {
                 h.screen = i;
                 if i == 3 {
                     h.agents = clients();
+                    if !h.agents.contains(&h.agent) {
+                        h.agent = h.agents.first().cloned().unwrap_or_default()
+                    }
                     h.note.clear();
+                }
+            }
+            Prompt(s) => h.prompt = s,
+            Agent(s) => h.agent = s,
+            Ask => {
+                if h.running || h.agent.is_empty() || h.prompt.trim().is_empty() {
+                    return Task::none();
+                }
+                let id = self.project_id.clone();
+                let agent = h.agent.clone();
+                let prompt = std::mem::take(&mut h.prompt);
+                h.logs
+                    .entry((id.clone(), agent.clone()))
+                    .or_default()
+                    .push((true, prompt.clone()));
+                h.running = true;
+                let dir = self.data_dir.clone();
+                let (tx, rx) = iced::futures::channel::oneshot::channel();
+                let args = (id.clone(), agent.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send(talk(dir, args.0, args.1, prompt).unwrap_or_else(|e| e));
+                });
+                return Task::perform(
+                    async move { rx.await.unwrap_or_else(|_| "Sessão encerrada".into()) },
+                    move |s| Message::Hub(Answered(id.clone(), agent.clone(), s)),
+                );
+            }
+            Answered(id, a, s) => {
+                h.running = false;
+                let log = h.logs.entry((id, a)).or_default();
+                log.push((false, s));
+                if log.len() > 40 {
+                    log.drain(..2);
                 }
             }
             Address(s) => h.address = s,
@@ -522,7 +623,8 @@ impl StudioApp {
                     row![
                         pill("Subir", Web("up"), p, false),
                         pill("Descer", Web("down"), p, false),
-                        pill("Atualizar", Web("refresh"), p, false),
+                        pill("Atualizar", Web("reload"), p, false),
+                        pill("Criar canvas", Web("capture"), p, true),
                         text_input("Texto para o campo selecionado", &h.input)
                             .on_input(|s| Message::Hub(Type(s)))
                             .on_submit(Message::Hub(Web("type"))),
@@ -537,6 +639,18 @@ impl StudioApp {
             }
             3 => {
                 let mut items=column![text("Ponte com agentes").size(30),text(&h.client).color(p.accent),text("Conecte uma vez e reinicie o cliente. Use o mesmo diretório de dados nas sessões locais.").size(14)].spacing(15);
+                items = items
+                    .push(pill(
+                        if h.updates {
+                            "Desativar download automático"
+                        } else {
+                            "Baixar atualizações ao iniciar"
+                        },
+                        Auto,
+                        p,
+                        h.updates,
+                    ))
+                    .push(text(&h.update_status).size(12));
                 for agent in &h.agents {
                     let a = if agent == "opencode" {
                         let args = command_args(&self.data_dir);
@@ -710,4 +824,139 @@ impl StudioApp {
             .height(Length::Fill)
             .into()
     }
+}
+fn answer(v: &Value) -> Option<String> {
+    let s = match v["type"].as_str()? {
+        "item.completed" if v["item"]["type"] == "agent_message" => v["item"]["text"].as_str(),
+        "result" => v["result"].as_str(),
+        "text" => v["part"]["text"].as_str(),
+        "error" => v["message"].as_str(),
+        _ => None,
+    }?;
+    Some(s.chars().take(6000).collect())
+}
+fn talk(dir: PathBuf, id: String, agent: String, prompt: String) -> Result<String, String> {
+    let mut cmd = Command::new(env::current_exe().map_err(|e| e.to_string())?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .arg("--data-dir")
+        .arg(dir)
+        .args(["cli", "harness", &id, "--agent", &agent])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(prompt.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut replies = vec![];
+    for line in BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+    {
+        if let Ok(v) = serde_json::from_str::<Value>(&line) {
+            if let Some(s) = answer(&v) {
+                replies.push(s)
+            }
+        }
+    }
+    if !child.wait().is_ok_and(|s| s.success()) {
+        return Err(format!(
+            "Falha no {agent}. Confira a instalação e o login no terminal."
+        ));
+    }
+    Ok(if replies.is_empty() {
+        "Turno concluído.".into()
+    } else {
+        replies.join("\n")
+    })
+}
+impl StudioApp {
+    pub(super) fn kendrick(&self, p: Palette) -> Element<'_, Message> {
+        let h = &self.hub;
+        let mut agents = Row::new().spacing(3);
+        for a in &h.agents {
+            agents = agents.push(
+                button(text(a).size(11.5))
+                    .padding([5, 6])
+                    .style(pill_button_style(p, *a == h.agent))
+                    .on_press(Message::Hub(Agent(a.clone()))),
+            )
+        }
+        let mut panel = column![
+            text("Kendrick").font(crate::theme::EDITORIAL).size(24),
+            agents
+        ]
+        .spacing(9);
+        if h.agents.is_empty() {
+            panel = panel.push(
+                text("Instale Codex, Claude Code ou OpenCode e atualize a lista em Agentes.")
+                    .size(13),
+            );
+        } else {
+            let mut input = text_input("Peça uma alteração…", &h.prompt)
+                .on_input(|s| Message::Hub(Prompt(s)))
+                .size(13);
+            if !h.running {
+                input = input.on_submit(Message::Hub(Ask))
+            }
+            panel = panel.push(input).push(if h.running {
+                text("Trabalhando…").size(13).into()
+            } else {
+                pill("Enviar", Ask, p, true)
+            });
+        }
+        if let Some(log) = h.logs.get(&(self.project_id.clone(), h.agent.clone())) {
+            for (me, s) in log.iter().rev().take(20) {
+                let mine = *me;
+                panel = panel.push(
+                    container(text(s).size(13).color(iced::Color::BLACK))
+                        .padding(9)
+                        .style(move |_| iced::widget::container::Style {
+                            background: Some(iced::Background::Color(if mine {
+                                iced::Color::from_rgb8(244, 208, 190)
+                            } else {
+                                iced::Color::from_rgb8(237, 237, 237)
+                            })),
+                            border: iced::Border::default().rounded(12),
+                            ..Default::default()
+                        }),
+                )
+            }
+        }
+        panel.into()
+    }
+}
+
+pub(super) fn check_update(data: PathBuf) -> Task<Message> {
+    if !data.join("auto-download").is_file() {
+        return Task::none();
+    }
+    Task::perform(
+        async move {
+            let base = env::current_exe().unwrap().parent().unwrap().join("engine");
+            let mut cmd = Command::new(base.join(if cfg!(windows) { "bun.exe" } else { "bun" }));
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            cmd.arg("--no-env-file")
+                .arg(base.join("scripts/update.mjs"))
+                .arg(data)
+                .arg(env!("CARGO_PKG_VERSION"))
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_else(|_| "Use o pacote portátil completo".into())
+        },
+        |s| Message::Hub(Checked(s)),
+    )
 }

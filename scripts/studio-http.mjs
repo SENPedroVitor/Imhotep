@@ -50,12 +50,33 @@ const error = (id, message) =>
   Response.json({ id, jsonrpc: "2.0", error: { code: -32600, message } });
 const server = Bun.serve({
   hostname: "127.0.0.1",
-  port: 4874,
+  port: Number(process.env.IMHOTEP_PORT ?? 4874),
+  websocket: {
+    maxPayloadLength: 1024,
+    open(ws) {
+      ws.subscribe(ws.data.room);
+      ws.send(JSON.stringify({ type: "ready", peer: ws.data.peer }));
+      ws.publish(
+        ws.data.room,
+        JSON.stringify({ type: "joined", peer: ws.data.peer }),
+      );
+    },
+    message(ws, raw) {
+      if (raw === "ping") ws.send("pong");
+    },
+    close(ws) {
+      server.publish(
+        ws.data.room,
+        JSON.stringify({ type: "left", peer: ws.data.peer }),
+      );
+    },
+  },
   idleTimeout: 40,
   maxRequestBodySize: 1024 * 1024,
-  async fetch(req) {
-    if (new URL(req.url).pathname != "/mcp")
-      return new Response(null, { status: 404 });
+  async fetch(req, listener) {
+    const path = new URL(req.url).pathname;
+    const room = path.match(/^\/rooms\/([a-zA-Z0-9_-]{1,100})$/)?.[1];
+    if (!room && path != "/mcp") return new Response(null, { status: 404 });
     const actual = Buffer.from(req.headers.get("authorization") || "");
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
       return new Response(null, {
@@ -63,6 +84,11 @@ const server = Bun.serve({
         headers: { "WWW-Authenticate": "Bearer" },
       });
     if (req.headers.has("origin")) return new Response(null, { status: 403 });
+    if (room) {
+      if (listener.upgrade(req, { data: { room, peer: crypto.randomUUID() } }))
+        return;
+      return new Response(null, { status: 400 });
+    }
     if (req.method !== "POST")
       return new Response(null, { status: 405, headers: { Allow: "POST" } });
     const msg = await req.json().catch(() => null);
@@ -90,6 +116,38 @@ const server = Bun.serve({
         response.result.tools = response.result.tools.filter((t) =>
           allowed.has(t.name),
         );
+      if (
+        msg.method === "tools/call" &&
+        response.result &&
+        !response.result.isError
+      ) {
+        const { name, arguments: args } = msg.params;
+        if (
+          args?.projectId &&
+          typeof args.projectId === "string" &&
+          [
+            "collab_merge",
+            "agent_cursor",
+            "apply_patch",
+            "design_jsx",
+            "create_screen",
+          ].includes(name)
+        ) {
+          server.publish(
+            args.projectId,
+            JSON.stringify({
+              type:
+                name === "agent_cursor"
+                  ? "cursor"
+                  : name === "design_jsx" && args.mode !== "commit"
+                    ? "draft"
+                    : "changed",
+              author: args.author,
+              nodeId: args.nodeId,
+            }),
+          );
+        }
+      }
       return Response.json(response);
     } catch {
       return error(msg.id, "Falha no motor nativo");

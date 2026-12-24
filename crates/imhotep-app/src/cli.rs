@@ -52,11 +52,13 @@ pub enum CliAction {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
-    /// Sessão persistente do Codex. O prompt é lido de stdin.
+    /// Sessão persistente do agente. O prompt é lido de stdin.
     Harness {
         project_id: String,
         #[arg(long, default_value = "studio")]
         session: String,
+        #[arg(long, default_value="codex",value_parser=["codex","claude","opencode"])]
+        agent: String,
         #[arg(long)]
         forget: bool,
     },
@@ -193,6 +195,7 @@ pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error:
         CliAction::Harness {
             project_id,
             session,
+            agent,
             forget,
         } => {
             store.get(&project_id)?;
@@ -205,7 +208,7 @@ pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error:
                 }
             }
             imhotep_mcp::harness(
-                &serde_json::json!({"projectId":project_id,"session":session,"forget":forget,"prompt":prompt,"directory":data_dir.canonicalize()?}),
+                &serde_json::json!({"server":{"command":std::env::current_exe()?,"args":["--data-dir",data_dir.canonicalize()?,"mcp"]},"agent":agent,"projectId":project_id,"session":session,"forget":forget,"prompt":prompt,"directory":data_dir.canonicalize()?}),
             )?;
         }
         CliAction::Import {

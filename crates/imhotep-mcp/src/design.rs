@@ -141,7 +141,7 @@ pub fn draw(store: &SqliteStore, args: &Value) -> Result<Value, String> {
         publish(
             store,
             "jsx",
-            json!({"project":pid,"revision":revision,"op":op,"nodes":nodes,"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64}),
+            json!({"project":pid,"revision":revision,"op":op,"author":args["author"],"nodes":nodes,"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64}),
         )
     };
     if mode == "cancel" {

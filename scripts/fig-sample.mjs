@@ -25,6 +25,20 @@ export async function sample() {
         fill: { r: 1, g: 0, b: 0, a: 1 },
       }),
   );
+  Object.assign(nodes[2], {
+    stackMode: "VERTICAL",
+    stackSpacing: 12,
+    stackPadding: 8,
+    effects: [
+      {
+        type: "DROP_SHADOW",
+        offset: { x: 1, y: 3 },
+        radius: 4,
+        color: { r: 0, g: 0, b: 0, a: 0.3 },
+        visible: true,
+      },
+    ],
+  });
   nodes[4].textData = { characters: "Olá" };
   return writeFigArchive({
     schemaDeflated: deflateRawSync(getSchemaBytes()),

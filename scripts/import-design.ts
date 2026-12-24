@@ -206,6 +206,54 @@ export function figDocument(bytes: Uint8Array) {
       width: Math.max(n.size?.x || 1, 1),
       height: Math.max(n.size?.y || 1, 1),
       radius: n.cornerRadius,
+      componentMain: n.type === "SYMBOL" ? true : undefined,
+      componentSetId: parent(n)?.isStateGroup
+        ? key(n.parentIndex?.guid)
+        : undefined,
+      variant: parent(n)?.isStateGroup ? n.name : undefined,
+      ...(all.get(key(n.symbolData?.symbolID))?.type === "SYMBOL"
+        ? {
+            componentId: key(n.symbolData.symbolID),
+            sourceId: key(n.symbolData.symbolID),
+          }
+        : {}),
+      ...(type === "frame" && ["HORIZONTAL", "VERTICAL"].includes(n.stackMode)
+        ? {
+            layout: n.stackMode.toLowerCase(),
+            gap: Math.max(0, n.stackSpacing ?? 0),
+            padding: Math.max(0, n.stackPadding ?? 0),
+          }
+        : {}),
+      effects: (n.effects ?? [])
+        .map((e) => {
+          const radius = Math.max(0, e.radius ?? 0),
+            visible = e.visible !== false;
+          if (
+            ["BACKGROUND_BLUR", "FOREGROUND_BLUR", "LAYER_BLUR"].includes(
+              e.type,
+            )
+          )
+            return {
+              type:
+                e.type === "BACKGROUND_BLUR" ? "backgroundBlur" : "layerBlur",
+              radius,
+              visible,
+            };
+          if (e.type !== "DROP_SHADOW" && e.type !== "INNER_SHADOW") return;
+          const c = e.color;
+          return {
+            type: e.type === "DROP_SHADOW" ? "dropShadow" : "innerShadow",
+            blur: radius,
+            x: e.offset?.x ?? 0,
+            y: e.offset?.y ?? 0,
+            spread: e.spread ?? 0,
+            visible,
+            color: c
+              ? hex([c.r * 255, c.g * 255, c.b * 255, (c.a ?? 1) * 255])
+              : "#00000040",
+          };
+        })
+        .filter(Boolean),
       opacity: n.opacity,
       visible: n.visible,
       fill: solid

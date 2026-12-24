@@ -183,7 +183,10 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                 let mut updated: Node = serde_json::from_value(val)?;
 
                 // Track instance overrides
-                if updated.source_id.is_some() && updated.component_main != Some(true) {
+                if updated.source_id.is_some()
+                    && updated.component_main != Some(true)
+                    && !changes.contains_key("instanceOverrides")
+                {
                     for k in changes.keys() {
                         if !updated.instance_overrides.contains(k) {
                             updated.instance_overrides.push(k.clone());
@@ -321,10 +324,8 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                         clone.y = *y;
                     } else {
                         clone.component_id = None;
-                        clone.parent_id = src
-                            .parent_id
-                            .as_ref()
-                            .and_then(|p| id_map.get(p).cloned());
+                        clone.parent_id =
+                            src.parent_id.as_ref().and_then(|p| id_map.get(p).cloned());
                     }
                     doc.nodes.push(clone);
                 }
@@ -351,10 +352,13 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
             }
             Operation::DeletePage { id } => {
                 if doc.pages.len() <= 1 {
-                    return Err(CoreError::bad_request("Não é possível remover a última página"));
+                    return Err(CoreError::bad_request(
+                        "Não é possível remover a última página",
+                    ));
                 }
                 doc.pages.retain(|p| p.id != *id);
-                doc.nodes.retain(|n| n.page_id.as_deref() != Some(id.as_str()));
+                doc.nodes
+                    .retain(|n| n.page_id.as_deref() != Some(id.as_str()));
                 had_delete = true;
             }
             Operation::Boolean {
@@ -570,7 +574,8 @@ fn apply_constraints_resize(
         }
 
         if nodes[ci].node_type == NodeType::Frame
-            && ((nodes[ci].width - prev_cw).abs() > 1e-6 || (nodes[ci].height - prev_ch).abs() > 1e-6)
+            && ((nodes[ci].width - prev_cw).abs() > 1e-6
+                || (nodes[ci].height - prev_ch).abs() > 1e-6)
         {
             let cid = nodes[ci].id.clone();
             let cw = nodes[ci].width;
@@ -753,13 +758,21 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
                 let fs = el
                     .font_size
                     .unwrap_or(if kind == "heading" { 26.0 } else { 15.0 });
-                let h = el.height.unwrap_or(if kind == "heading" { 38.0 } else { 24.0 });
+                let h = el
+                    .height
+                    .unwrap_or(if kind == "heading" { 38.0 } else { 24.0 });
                 let (col, col_tok) = resolve_color(
                     el.color.as_deref().or(el.fill.as_deref()),
-                    if kind == "heading" { "#181920" } else { "#475569" },
+                    if kind == "heading" {
+                        "#181920"
+                    } else {
+                        "#475569"
+                    },
                 );
                 let mut t = Node::new_text(
-                    el.name.clone().unwrap_or_else(|| format!("Texto {}", i + 1)),
+                    el.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Texto {}", i + 1)),
                     spec.padding,
                     y,
                     content_w,
@@ -784,7 +797,9 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
                 let h = el.height.unwrap_or(48.0).max(40.0);
                 let (bg, bg_tok) = resolve_color(el.fill.as_deref(), "#565BFF");
                 let mut btn = Node::new_frame(
-                    el.name.clone().unwrap_or_else(|| format!("Botão {}", i + 1)),
+                    el.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Botão {}", i + 1)),
                     spec.padding,
                     y,
                     content_w,
@@ -822,7 +837,9 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
             "input" => {
                 let h = el.height.unwrap_or(46.0);
                 let mut inp = Node::new_frame(
-                    el.name.clone().unwrap_or_else(|| format!("Campo {}", i + 1)),
+                    el.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Campo {}", i + 1)),
                     spec.padding,
                     y,
                     content_w,
@@ -858,7 +875,9 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
             "card" => {
                 let h = el.height.unwrap_or(96.0);
                 let mut card = Node::new_frame(
-                    el.name.clone().unwrap_or_else(|| format!("Cartão {}", i + 1)),
+                    el.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Cartão {}", i + 1)),
                     spec.padding,
                     y,
                     content_w,
@@ -927,7 +946,9 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
             _ => {
                 let h = el.height.unwrap_or(120.0);
                 let mut r = Node::new_rect(
-                    el.name.clone().unwrap_or_else(|| format!("Bloco {}", i + 1)),
+                    el.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Bloco {}", i + 1)),
                     spec.padding,
                     y,
                     content_w,

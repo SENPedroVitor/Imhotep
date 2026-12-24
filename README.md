@@ -3,6 +3,10 @@
 [Guia do Studio, navegador, skills e conexões MCP](PONTE.md). Para gerar um pacote portátil no sistema de destino, use `bun install --frozen-lockfile`, `cargo build --locked --release --bin imhotep` e `bun scripts/package-studio.mjs target/release/imhotep artifacts/studio`. No Windows acrescente .exe ao caminho do binário. O navegador e o adaptador HTTP usam o Bun empacotado.
 
 Editor de design para pessoas e agentes. Edite pelo aplicativo nativo, acompanhe pelo navegador ou conecte agentes via MCP. Consulte o [guia do Estúdio](ESTUDIO.md) para importar, automatizar e versionar projetos.
+## Kendrick no editor
+
+Abra um canvas e selecione **Kendrick** para conversar com Codex, Claude Code ou OpenCode. Use **Web → Criar canvas** para importar a área visível de uma página. O inspetor permite criar variantes e restaurar propriedades das instâncias. Consulte [Kendrick, salas e atualizações](PONTE.md#kendrick-e-trabalho-ao-vivo).
+
 
 ## Motores incorporados do Desigma e do OpenPencil
 

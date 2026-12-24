@@ -49,6 +49,7 @@ try {
       "utf8",
     ),
   );
+  assert.equal(draft.author, "Kendrick");
   assert.equal(draft.nodes[1].text, "Conferência");
   call("design_jsx", { ...args, chunks, mode: "commit" }, true);
   call("design_jsx", { ...args, mode: "cancel" });
@@ -103,6 +104,12 @@ try {
     const path = join(dir, filename);
     writeFileSync(path, data);
     const project = JSON.parse(cli("import", path, "--width", "390"));
+    if (filename.endsWith(".fig")) {
+      const frame = project.document.nodes.find((n) => n.id === "fig-1-3");
+      assert.equal(frame.layout, "vertical");
+      assert.equal(frame.gap, 12);
+      assert.equal(frame.effects[0].blur, 4);
+    }
     assert(project.document.nodes.some((n) => n.text === label));
     const out = path + ".imhotep";
     cli("save", project.id, out);
@@ -116,8 +123,8 @@ try {
     fake,
     `#!/usr/bin/env bun
 const prompt=await Bun.stdin.text()
-if(!prompt.includes("test-input")||Bun.argv.includes("resume")!==prompt.includes("expect-resume"))process.exit(2)
-console.log(JSON.stringify({type:"thread.started",thread_id:"fake-thread"}))
+if(!prompt.includes("test-input")||Bun.argv.some(a=>["resume","--resume","--session"].includes(a))!==prompt.includes("expect-resume"))process.exit(2)
+console.log(JSON.stringify({type:"thread.started",thread_id:"fake-thread",sessionID:"fake-thread",session_id:"fake-thread"}))
 console.log(JSON.stringify({type:"turn.completed"}))
 `,
     { mode: 0o700 },
@@ -139,6 +146,18 @@ console.log(JSON.stringify({type:"turn.completed"}))
     events.filter((e) => e.type === "imhotep.session").map((e) => e.isResume),
     [false, true, false],
   );
+  for (const agent of ["claude", "opencode"]) {
+    await run({ agent });
+    await run({ agent, prompt: "test-input expect-resume" });
+    await run({ agent, forget: true });
+    assert.deepEqual(
+      events
+        .filter((e) => e.type === "imhotep.session")
+        .slice(-2)
+        .map((e) => e.isResume),
+      [false, true],
+    );
+  }
   console.log("Yjs, FIG, HTML, .imhotep e sessões simuladas OK");
   call(
     "design_jsx",

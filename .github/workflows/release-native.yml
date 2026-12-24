@@ -59,6 +59,7 @@ jobs:
           mkdir -p dist/imhotep-linux-x64
           bun scripts/package-studio.mjs target/${{ matrix.target }}/release/imhotep dist/imhotep-linux-x64
           cp README.md dist/imhotep-linux-x64/
+          bun scripts/verify-portable.mjs dist/imhotep-linux-x64/imhotep
           tar -czf ${{ matrix.artifact }} -C dist imhotep-linux-x64
 
       - name: Package Windows zip
@@ -68,6 +69,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/imhotep-windows-x64
           bun scripts/package-studio.mjs target/${{ matrix.target }}/release/imhotep.exe dist/imhotep-windows-x64
           Copy-Item README.md dist/imhotep-windows-x64/
+          bun scripts/verify-portable.mjs dist/imhotep-windows-x64/imhotep.exe
+          if ($LASTEXITCODE -ne 0) { throw "Portable verification failed" }
           Compress-Archive -Path dist/imhotep-windows-x64 -DestinationPath ${{ matrix.artifact }}
 
       - name: Upload release artifact
