@@ -459,6 +459,11 @@ fn draw_node_recursive(
                 rw,
             );
         }
+        NodeType::Avatar => {
+            if let Some(props) = node.avatar.as_ref() {
+                draw_avatar(scene, &node.name, props, rw, rh, local_tf);
+            }
+        }
         NodeType::Icon => {
             let color_hex = doc
                 .resolve_color(node, "fill")
@@ -596,6 +601,78 @@ fn draw_simple_text(
                 .transform(transform)
                 .brush(color)
                 .draw(Fill::NonZero, glyphs.into_iter());
+        }
+    }
+}
+
+fn draw_avatar(
+    scene: &mut Scene,
+    name: &str,
+    props: &imhotep_core::AvatarProps,
+    rw: f64,
+    rh: f64,
+    local_tf: Affine,
+) {
+    let Ok(frame) = imhotep_core::avatar_frame(name, props) else {
+        return;
+    };
+    let fit = local_tf * Affine::scale_non_uniform(rw / 100.0, rh / 100.0);
+    let root = Affine::new(frame.root);
+    let body = hex_to_vello_color(&frame.color, 1.0).unwrap_or(Color::from_rgba8(255, 106, 26, 255));
+    let ink = hex_to_vello_color(&frame.ink, 1.0).unwrap_or(Color::from_rgba8(21, 21, 21, 255));
+    let paths: HashMap<&str, (&str, bool)> = frame
+        .paths
+        .iter()
+        .map(|p| (p.id.as_str(), (p.d.as_str(), p.even_odd)))
+        .collect();
+    for shape in &frame.shapes {
+        match shape {
+            imhotep_core::FrameShape::Slice { path, matrix } => {
+                let Some((d, even_odd)) = paths.get(path.as_str()) else {
+                    continue;
+                };
+                let Ok(bez) = parse_svg_path(d) else {
+                    continue;
+                };
+                let tf = fit * root * Affine::new(*matrix);
+                let fill = if *even_odd {
+                    Fill::EvenOdd
+                } else {
+                    Fill::NonZero
+                };
+                scene.fill(fill, tf, body, None, &bez);
+            }
+            imhotep_core::FrameShape::Eye { matrix, mark } => {
+                let tf = fit * root * Affine::new(*matrix);
+                match mark {
+                    imhotep_core::EyeMark::Pill {
+                        x,
+                        y,
+                        width,
+                        height,
+                        radius,
+                    } => {
+                        let rect = RoundedRect::new(*x, *y, *x + *width, *y + *height, *radius);
+                        scene.fill(Fill::NonZero, tf, ink, None, &rect);
+                    }
+                    imhotep_core::EyeMark::Arc { d, stroke_width } => {
+                        if let Ok(bez) = parse_svg_path(d) {
+                            scene.stroke(
+                                &Stroke::new(*stroke_width).with_caps(vello::kurbo::Cap::Round),
+                                tf,
+                                ink,
+                                None,
+                                &bez,
+                            );
+                        }
+                    }
+                    imhotep_core::EyeMark::Path { d } => {
+                        if let Ok(bez) = parse_svg_path(d) {
+                            scene.fill(Fill::NonZero, tf, ink, None, &bez);
+                        }
+                    }
+                }
+            }
         }
     }
 }

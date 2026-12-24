@@ -1,3 +1,4 @@
+pub mod avatar;
 pub mod collab;
 pub mod geometry;
 pub mod history;
@@ -11,6 +12,11 @@ pub mod shapes;
 pub mod validate;
 pub mod vector;
 
+pub use avatar::{
+    avatar_frame, avatar_presets, avatar_svg_fragment, export_avatar_json, preset_by_id,
+    mascot_node, render_avatar_svg, validate_avatar, validate_avatar_json, AvatarDefinition,
+    AvatarEyes, AvatarMood, AvatarProps, AvatarState, EyeMark, FrameShape, LookAt,
+};
 pub use history::HistoryStack;
 pub use lint::{contrast_ratio, describe_document, lint_design, DocumentSummary, LintIssue, LintReport};
 pub use model::*;

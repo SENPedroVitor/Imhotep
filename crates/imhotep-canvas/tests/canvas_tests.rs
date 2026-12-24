@@ -4,7 +4,7 @@ use std::sync::Arc;
 use imhotep_canvas::interaction::{compute_smart_snap, hit_test_handle, hit_test_node, ResizeHandle};
 use imhotep_canvas::scene::{build_vello_scene, OverlayState};
 use imhotep_canvas::{Camera, CanvasProps, CanvasTool, StudioMode};
-use imhotep_core::Document;
+use imhotep_core::{avatar_presets, mascot_node, Document};
 use imhotep_layout::compute_layout;
 
 #[test]
@@ -66,4 +66,35 @@ fn camera_snap_hittest_and_vello_scene_generation() {
         let scene = build_vello_scene(&props, &OverlayState::default(), 1280.0, 800.0, 1.0);
         assert!(!scene.encoding().is_empty());
     }
+}
+
+#[test]
+fn vello_scene_draws_avatar_nodes() {
+    let mut doc = Document::blank("Canvas mascote");
+    let def = avatar_presets()[0].clone();
+    let mut node = mascot_node(&def, 40.0, 40.0, 160.0, Some("page-1".into()), None);
+    node.id = "mascot-canvas".into();
+    doc.nodes.push(node);
+    let layout = Arc::new(compute_layout(&doc));
+    let props = CanvasProps {
+        agents: Vec::new(),
+        document: Arc::new(doc),
+        layout,
+        active_page: "page-1".into(),
+        selected: HashSet::from(["mascot-canvas".into()]),
+        hovered: None,
+        tool: CanvasTool::Select,
+        mode: StudioMode::Design,
+        camera: Camera::default(),
+        show_grid: false,
+        show_rulers: false,
+        snap_to_grid: false,
+        dark_canvas: false,
+        inline_editing: None,
+        vector_editing: None,
+        animation_time_ms: 0.0,
+        alt_pressed: false,
+    };
+    let scene = build_vello_scene(&props, &OverlayState::default(), 800.0, 600.0, 1.0);
+    assert!(!scene.encoding().is_empty());
 }

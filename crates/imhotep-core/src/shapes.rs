@@ -38,6 +38,7 @@ pub fn node_local_path(node: &Node, width: f64, height: f64) -> BezPath {
             node.polygon_sides.unwrap_or(5),
             node.star_inner_ratio.unwrap_or(0.45),
         ),
+        NodeType::Avatar => Rect::new(0.0, 0.0, width, height).to_path(0.1),
         NodeType::Path => {
             let mut path = node
                 .path_data

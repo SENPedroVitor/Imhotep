@@ -3,7 +3,10 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use base64::Engine;
-use imhotep_core::{describe_document, lint_design, new_id, Document, Operation, ScreenSpec};
+use imhotep_core::{
+    avatar_presets, describe_document, export_avatar_json, lint_design, mascot_node, new_id,
+    render_avatar_svg, validate_avatar_json, AvatarProps, Document, NodeType, Operation, ScreenSpec,
+};
 use imhotep_export::{export_code, render_png, CodeFormat};
 use imhotep_storage::{compare_docs, MutateRequest, SqliteStore};
 use serde_json::{json, Value};
@@ -232,6 +235,98 @@ pub fn tool_definitions() -> Value {
                     "restoreRevision": { "type": "integer" }
                 },
                 "required": ["projectId", "baseRevision", "operationId", "author", "restoreRevision"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "list_avatar_presets",
+            "description": "Lista presets leves no formato JSON v1 do open-bot-avatar.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "create_avatar",
+            "description": "Cria um mascote no documento a partir de preset ou definição open-bot-avatar v1.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "projectId": { "type": "string" },
+                    "baseRevision": { "type": "integer" },
+                    "operationId": { "type": "string" },
+                    "author": { "type": "string" },
+                    "preset": { "type": "string" },
+                    "definition": { "type": "object" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "size": { "type": "number" },
+                    "parentId": { "type": "string" },
+                    "color": { "type": "string" },
+                    "eyeColor": { "type": "string" },
+                    "depth": { "type": "number" },
+                    "state": { "type": "string" },
+                    "mood": { "type": "string" }
+                },
+                "required": ["projectId", "baseRevision", "operationId", "author"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "update_avatar",
+            "description": "Atualiza path, olhos, cor, profundidade, estado, humor ou lookAt de um mascote.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "projectId": { "type": "string" },
+                    "baseRevision": { "type": "integer" },
+                    "operationId": { "type": "string" },
+                    "author": { "type": "string" },
+                    "nodeId": { "type": "string" },
+                    "changes": { "type": "object" }
+                },
+                "required": ["projectId", "baseRevision", "operationId", "author", "nodeId", "changes"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "import_avatar",
+            "description": "Importa JSON open-bot-avatar v1 como mascote novo ou substitui a definição de um nó.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "projectId": { "type": "string" },
+                    "baseRevision": { "type": "integer" },
+                    "operationId": { "type": "string" },
+                    "author": { "type": "string" },
+                    "json": { "type": "string" },
+                    "nodeId": { "type": "string" }
+                },
+                "required": ["projectId", "baseRevision", "operationId", "author", "json"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "export_avatar",
+            "description": "Exporta a definição JSON v1 de um mascote.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "projectId": { "type": "string" },
+                    "nodeId": { "type": "string" }
+                },
+                "required": ["projectId", "nodeId"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "render_avatar",
+            "description": "Renderiza um mascote em SVG ou PNG headless.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "projectId": { "type": "string" },
+                    "nodeId": { "type": "string" },
+                    "format": { "type": "string", "enum": ["svg", "png"] }
+                },
+                "required": ["projectId", "nodeId"],
                 "additionalProperties": false
             }
         },
@@ -553,6 +648,48 @@ fn call_tool(store: &SqliteStore, name: &str, args: &Value) -> Result<Value, Str
                 .map_err(|e| e.to_string())?;
             ok_json(&res)
         }
+        "list_avatar_presets" => ok_json(&avatar_presets()),
+        "create_avatar" => create_avatar(store, args),
+        "update_avatar" => update_avatar(store, args),
+        "import_avatar" => import_avatar(store, args),
+        "export_avatar" => {
+            let pid = str_arg("projectId")?;
+            let nid = str_arg("nodeId")?;
+            let rec = store.get(pid).map_err(|e| e.to_string())?;
+            let node = rec
+                .document
+                .node(nid)
+                .ok_or_else(|| "Nó não encontrado".to_string())?;
+            let props = node
+                .avatar
+                .as_ref()
+                .ok_or_else(|| "O nó não é um mascote".to_string())?;
+            Ok(json!({ "content": [{ "type": "text", "text": export_avatar_json(&props.definition(&node.name)) }] }))
+        }
+        "render_avatar" => {
+            let pid = str_arg("projectId")?;
+            let nid = str_arg("nodeId")?;
+            let format = args.get("format").and_then(Value::as_str).unwrap_or("png");
+            let rec = store.get(pid).map_err(|e| e.to_string())?;
+            let node = rec
+                .document
+                .node(nid)
+                .ok_or_else(|| "Nó não encontrado".to_string())?;
+            let props = node
+                .avatar
+                .as_ref()
+                .ok_or_else(|| "O nó não é um mascote".to_string())?;
+            if format.eq_ignore_ascii_case("svg") {
+                let svg = render_avatar_svg(&node.name, props, Some(256.0)).map_err(|e| e)?;
+                Ok(json!({ "content": [{ "type": "text", "text": svg }] }))
+            } else {
+                let png = render_png(&rec.document, Some(nid)).map_err(|e| e.to_string())?;
+                let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+                Ok(json!({
+                    "content": [{ "type": "image", "mimeType": "image/png", "data": b64 }]
+                }))
+            }
+        }
         "compare_revision" => {
             let pid = str_arg("projectId")?;
             let from = args
@@ -566,6 +703,185 @@ fn call_tool(store: &SqliteStore, name: &str, args: &Value) -> Result<Value, Str
         }
         _ => Err(format!("Ferramenta desconhecida: {name}")),
     }
+}
+
+fn mutate_ops(
+    store: &SqliteStore,
+    args: &Value,
+    operations: Vec<Operation>,
+) -> Result<Value, String> {
+    let pid = args
+        .get("projectId")
+        .and_then(Value::as_str)
+        .ok_or("projectId obrigatório")?;
+    let base_revision = args
+        .get("baseRevision")
+        .and_then(Value::as_i64)
+        .ok_or("baseRevision obrigatório")?;
+    let operation_id = args
+        .get("operationId")
+        .and_then(Value::as_str)
+        .ok_or("operationId obrigatório")?
+        .to_string();
+    let author = args
+        .get("author")
+        .and_then(Value::as_str)
+        .ok_or("author obrigatório")?
+        .to_string();
+    let res = store
+        .mutate(
+            pid,
+            &MutateRequest {
+                base_revision,
+                operation_id,
+                author,
+                operations: Some(operations),
+                restore_revision: None,
+                spec: None,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    ok_json(&res)
+}
+
+fn definition_from_args(args: &Value) -> Result<imhotep_core::AvatarDefinition, String> {
+    if let Some(def) = args.get("definition") {
+        return imhotep_core::validate_avatar(def).map_err(|e| e.join("; "));
+    }
+    let preset = args.get("preset").and_then(Value::as_str).unwrap_or("box");
+    imhotep_core::preset_by_id(preset).ok_or_else(|| format!("Preset desconhecido: {preset}"))
+}
+
+fn apply_runtime(props: &mut AvatarProps, args: &Value) {
+    if let Some(color) = args.get("color").and_then(Value::as_str) {
+        props.color = color.to_string();
+    }
+    if let Some(color) = args.get("eyeColor").and_then(Value::as_str) {
+        props.eye_color = color.to_string();
+    }
+    if let Some(depth) = args.get("depth").and_then(Value::as_f64) {
+        props.depth = depth;
+    }
+    if let Some(state) = args.get("state").and_then(Value::as_str) {
+        if let Some(parsed) = imhotep_core::AvatarState::parse(state) {
+            props.state = parsed;
+        }
+    }
+    if let Some(mood) = args.get("mood").and_then(Value::as_str) {
+        if let Some(parsed) = imhotep_core::AvatarMood::parse(mood) {
+            props.mood = parsed;
+        }
+    }
+}
+
+fn create_avatar(store: &SqliteStore, args: &Value) -> Result<Value, String> {
+    let def = definition_from_args(args)?;
+    let x = args.get("x").and_then(Value::as_f64).unwrap_or(48.0);
+    let y = args.get("y").and_then(Value::as_f64).unwrap_or(48.0);
+    let size = args.get("size").and_then(Value::as_f64).unwrap_or(160.0);
+    let parent = args
+        .get("parentId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut node = mascot_node(&def, x, y, size, None, parent);
+    if let Some(props) = node.avatar.as_mut() {
+        apply_runtime(props, args);
+        node.fill = Some(props.color.clone());
+    }
+    mutate_ops(store, args, vec![Operation::CreateNode { node }])
+}
+
+fn update_avatar(store: &SqliteStore, args: &Value) -> Result<Value, String> {
+    let pid = args
+        .get("projectId")
+        .and_then(Value::as_str)
+        .ok_or("projectId obrigatório")?;
+    let nid = args
+        .get("nodeId")
+        .and_then(Value::as_str)
+        .ok_or("nodeId obrigatório")?;
+    let rec = store.get(pid).map_err(|e| e.to_string())?;
+    let node = rec
+        .document
+        .node(nid)
+        .ok_or_else(|| "Nó não encontrado".to_string())?;
+    if node.node_type != NodeType::Avatar {
+        return Err("O nó não é um mascote".into());
+    }
+    let mut props = node.avatar.clone().ok_or("Mascote sem definição")?;
+    let changes = args.get("changes").cloned().unwrap_or(json!({}));
+    if let Some(path) = changes.get("path").and_then(Value::as_str) {
+        props.body_path = path.to_string();
+    }
+    if let Some(eyes) = changes.get("eyes") {
+        if let Ok(parsed) = serde_json::from_value(eyes.clone()) {
+            props.eyes = parsed;
+        }
+    }
+    apply_runtime(&mut props, &changes);
+    if let Some(look) = changes.get("lookAt") {
+        props.look_at = serde_json::from_value(look.clone()).ok();
+    }
+    let mut node_changes = serde_json::Map::new();
+    node_changes.insert("avatar".into(), serde_json::to_value(&props).map_err(|e| e.to_string())?);
+    node_changes.insert("pathData".into(), json!(props.body_path));
+    node_changes.insert("fill".into(), json!(props.color));
+    mutate_ops(
+        store,
+        args,
+        vec![Operation::UpdateNode {
+            id: nid.to_string(),
+            changes: node_changes,
+        }],
+    )
+}
+
+fn import_avatar(store: &SqliteStore, args: &Value) -> Result<Value, String> {
+    let json = args
+        .get("json")
+        .and_then(Value::as_str)
+        .ok_or("json obrigatório")?;
+    let def = validate_avatar_json(json).map_err(|e| e.join("; "))?;
+    if let Some(nid) = args.get("nodeId").and_then(Value::as_str) {
+        let pid = args
+            .get("projectId")
+            .and_then(Value::as_str)
+            .ok_or("projectId obrigatório")?;
+        let rec = store.get(pid).map_err(|e| e.to_string())?;
+        let node = rec
+            .document
+            .node(nid)
+            .ok_or_else(|| "Nó não encontrado".to_string())?;
+        let mut props = node
+            .avatar
+            .clone()
+            .unwrap_or_else(|| AvatarProps::from_definition(&def));
+        let color = props.color.clone();
+        let eye = props.eye_color.clone();
+        let depth = props.depth;
+        let state = props.state;
+        let mood = props.mood;
+        props = AvatarProps::from_definition(&def);
+        props.color = color;
+        props.eye_color = eye;
+        props.depth = depth;
+        props.state = state;
+        props.mood = mood;
+        let mut changes = serde_json::Map::new();
+        changes.insert("avatar".into(), serde_json::to_value(&props).map_err(|e| e.to_string())?);
+        changes.insert("name".into(), json!(def.name));
+        changes.insert("pathData".into(), json!(props.body_path));
+        return mutate_ops(
+            store,
+            args,
+            vec![Operation::UpdateNode {
+                id: nid.to_string(),
+                changes,
+            }],
+        );
+    }
+    let node = mascot_node(&def, 48.0, 48.0, 160.0, None, None);
+    mutate_ops(store, args, vec![Operation::CreateNode { node }])
 }
 
 fn ok_json<T: serde::Serialize>(val: &T) -> Result<Value, String> {
@@ -664,6 +980,100 @@ mod tests {
         .unwrap();
         assert_eq!(png["result"]["content"][0]["mimeType"], "image/png");
         assert!(png["result"]["content"][0]["data"].as_str().unwrap().len() > 200);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mcp_creates_updates_and_renders_avatar() {
+        let tmp = std::env::temp_dir().join(format!("imhotep-mcp-avatar-{}", new_id()));
+        let store = SqliteStore::open(&tmp).unwrap();
+        let proj = store.create("Mascotes", None).unwrap();
+
+        let created = handle_rpc_message(
+            &store,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "create_avatar",
+                    "arguments": {
+                        "projectId": proj.id,
+                        "baseRevision": 0,
+                        "operationId": "av-1",
+                        "author": "agente",
+                        "preset": "egg",
+                        "state": "waiting",
+                        "mood": "happy"
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert!(created["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("egg"));
+
+        let rec = store.get(&proj.id).unwrap();
+        let node = rec
+            .document
+            .nodes
+            .iter()
+            .find(|n| n.avatar.is_some())
+            .unwrap();
+        assert_eq!(node.avatar.as_ref().unwrap().state.as_str(), "waiting");
+
+        let exported = handle_rpc_message(
+            &store,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "export_avatar",
+                    "arguments": { "projectId": proj.id, "nodeId": node.id }
+                }
+            }),
+        )
+        .unwrap();
+        let text = exported["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("\"version\": 1"));
+        assert!(text.contains("\"id\": \"egg\""));
+
+        let svg = handle_rpc_message(
+            &store,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "render_avatar",
+                    "arguments": { "projectId": proj.id, "nodeId": node.id, "format": "svg" }
+                }
+            }),
+        )
+        .unwrap();
+        assert!(svg["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("<svg"));
+
+        let png = handle_rpc_message(
+            &store,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "render_avatar",
+                    "arguments": { "projectId": proj.id, "nodeId": node.id, "format": "png" }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(png["result"]["content"][0]["mimeType"], "image/png");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

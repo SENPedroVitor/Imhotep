@@ -16,6 +16,7 @@ O novo **Imhotep Studio** vive no workspace Cargo na raiz (`crates/`) e elimina 
 - **`imhotep-export`**: SVG, PNG headless `@1x/@2x/@3x` (`resvg`/`tiny-skia`), HTML responsivo, React/TSX, Tailwind/TSX e snippets do Dev Mode.
 - **`imhotep-canvas`**: canvas vetorial acelerado em GPU com **Vello (`wgpu`) + `cosmic-text`** (pan/zoom infinito, seleção múltipla/marquee, 8 alças + rotação, smart guides, snapping, Pen Tool, conexões de protótipo e redlines do Dev Mode).
 - **`imhotep-mcp` + `imhotep-app`**: binário único `imhotep` com GUI nativa (`iced 0.14`), servidor MCP stdio (`imhotep mcp`) e CLI (`imhotep cli ...`), com sincronização ao vivo via SQLite.
+- **Mascotes (`open-bot-avatar` v1)**: nós `avatar` no documento, com importação/exportação JSON, volume em seções transversais no canvas e na exportação SVG/PNG, inspetor nativo e ferramentas MCP/CLI.
 
 ```bash
 # Abrir o Imhotep Studio nativo (GUI iced + Vello)
