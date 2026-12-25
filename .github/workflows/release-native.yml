@@ -78,3 +78,33 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: packages
+      - name: Publish portable packages
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          unzip -tq imhotep-windows-x64.zip
+          gzip -t imhotep-linux-x64.tar.gz
+          sha256sum imhotep-windows-x64.zip imhotep-linux-x64.tar.gz > SHA256SUMS.txt
+          gh release create "$TAG" --verify-tag --title "Imhotep Studio $TAG" \
+            --notes 'Windows x64 — Baixe imhotep-windows-x64.zip, extraia a pasta inteira e abra Imhotep.exe. Mantenha engine ao lado do executável. Não precisa instalar Visual Studio, Bun ou Rust.
+
+          Linux x64 — Extraia imhotep-linux-x64.tar.gz e execute imhotep.
+
+          Antes de atualizar, feche o editor e faça backup da pasta data.' \
+            imhotep-windows-x64.zip imhotep-linux-x64.tar.gz SHA256SUMS.txt
