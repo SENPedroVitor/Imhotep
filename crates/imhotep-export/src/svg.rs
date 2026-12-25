@@ -235,7 +235,9 @@ fn render_node_svg(
                     body,
                     r#"<text x="{tx}" y="{ly:.2}" font-family="{}" font-size="{fs:.2}" font-weight="{fw}" fill="{text_fill}">{}</text>"#,
                     escape_xml(fam),
-                    escape_xml(line)
+                    if let Some(phrase)=node.emphasis(){
+                        line.split(phrase).map(escape_xml).collect::<Vec<_>>().join(&format!("<tspan font-weight=\"700\">{}</tspan>",escape_xml(phrase)))
+                    }else{escape_xml(line)}
                 );
             }
         }
@@ -300,8 +302,28 @@ fn render_node_svg(
             if let Some(cid) = &clip_id {
                 let _ = write!(body, r#"<g clip-path="url(#{cid})">"#);
             }
+            let mut masked = false;
             for child in children {
+                if child.is_mask && child.visible {
+                    if let Some(m) = rects.get(&child.id) {
+                        if masked {
+                            body.push_str("</g>");
+                        }
+                        *def_counter += 1;
+                        let cid = format!("mask-{}", *def_counter);
+                        let path = node_local_path(child, m.width, m.height);
+                        let d = serialize_svg_path(&path);
+                        let _ = write!(defs, r#"<clipPath id="{cid}"><path d="{d}" transform="translate({} {}) rotate({} {} {})"/></clipPath>"#,
+                            m.x, m.y, child.rotation.unwrap_or_default(), m.width / 2., m.height / 2.);
+                        let _ = write!(body, r#"<g clip-path="url(#{cid})">"#);
+                        masked = true;
+                    }
+                    continue;
+                }
                 render_node_svg(doc, child, rects, defs, body, def_counter);
+            }
+            if masked {
+                body.push_str("</g>");
             }
             if clip_id.is_some() {
                 body.push_str("</g>");

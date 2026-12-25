@@ -133,6 +133,24 @@ try {
     assert(output.includes(marker));
   }
   console.log("Layout, revisão, reparo, Bézier, cópia e exportações OK");
+  const mod = join(dir, "Design.ts");
+  const sync = (...extra) =>
+    execFileSync(bin, ["--data-dir", dir, "cli", "sync", p.id, mod, ...extra], {
+      stdio: "pipe",
+    });
+  sync();
+  const ts = readFileSync(mod, "utf8");
+  assert(ts.includes('"name": "curve"'));
+  writeFileSync(mod, ts.replace('"name": "curve"', '"name": "Curva editada"'));
+  sync("--apply");
+  assert.throws(() => sync("--apply"));
+  assert(
+    JSON.stringify(
+      call("get_node", { projectId: p.id, nodeId: "curve" }),
+    ).includes("Curva editada"),
+  );
+  writeFileSync(mod, "throw Error('Este código não deve executar')");
+  assert.throws(() => sync("--apply"));
   const nestedProject = call("create_project", { name: "Layouts" });
   const nested = call("create_screen", {
     projectId: nestedProject.id,

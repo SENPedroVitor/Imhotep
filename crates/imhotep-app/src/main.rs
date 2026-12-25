@@ -1,7 +1,9 @@
 mod cli;
 mod icons;
+mod sync;
 mod theme;
 mod ui;
+mod updates;
 
 use std::path::PathBuf;
 
@@ -31,6 +33,10 @@ enum Command {
     Mcp,
     /// Inicia a ponte MCP HTTP local autenticada.
     Bridge,
+    /// Instala a última release verificada em paralelo na distribuição portátil.
+    Update,
+    /// Volta ao executável original sem modificar os projetos.
+    Rollback,
     /// Abre Codex com o MCP desta instalação apenas nesta sessão.
     Codex {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -78,7 +84,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let data_dir = resolve_data_dir(args.data_dir);
 
+    if !matches!(args.command, Some(Command::Update | Command::Rollback)) {
+        updates::launch(&data_dir)?;
+    }
     match args.command {
+        Some(Command::Update) => updates::install(&data_dir, false)?,
+        Some(Command::Rollback) => updates::install(&data_dir, true)?,
         Some(Command::Bridge) => {
             let exe = std::env::current_exe()?;
             let engine = exe.parent().ok_or("Diretório ausente")?.join("engine");

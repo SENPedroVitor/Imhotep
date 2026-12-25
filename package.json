@@ -11,6 +11,7 @@
     "semantic": "bun scripts/semantic/export.mjs",
     "verify:engines": "bun scripts/verify-engines.mjs",
     "verify:live": "bun scripts/verify-studio-live.mjs",
+    "verify:delivery": "bun scripts/verify-delivery.mjs",
     "verify:active": "bun scripts/verify-active.mjs",
     "verify:window": "bun scripts/verify-window.mjs",
     "verify:codex": "bun scripts/verify-codex.mjs",

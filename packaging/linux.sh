@@ -31,7 +31,7 @@ Package: imhotep
 Version: $version
 Architecture: amd64
 Maintainer: Imhotep <https://github.com/SENPedroVitor/Imhotep>
-Depends: libc6 (>= 2.35), libxkbcommon0, libx11-6
+Depends: libc6 (>= 2.35), libxkbcommon0, libxkbcommon-x11-0, libx11-6
 Description: Imhotep native canvas and MCP server
 CONTROL
 dpkg-deb -Zgzip -z3 --root-owner-group --build "$root" imhotep-linux-x64.deb
@@ -45,7 +45,7 @@ Release: 1
 Summary: Imhotep native canvas and MCP server
 License: LicenseRef-Imhotep
 AutoReqProv: no
-Requires: glibc >= 2.35, libxkbcommon, libX11
+Requires: glibc >= 2.35, libxkbcommon, libxkbcommon-x11, libX11
 %description
 Imhotep Studio for Linux.
 %install
@@ -65,7 +65,7 @@ cp "$root/usr/share/applications/imhotep.desktop" packaging/imhotep.svg "$app/"
 ln -s imhotep "$app/AppRun"
 curl -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o "$stage/runtime"
 echo "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  $stage/runtime" | sha256sum -c
-mksquashfs "$app" "$stage/app.sqfs" -root-owned -noappend -no-progress -comp gzip
+mksquashfs "$app" "$stage/app.sqfs" -all-root -noappend -no-progress -comp gzip
 cat "$stage/runtime" "$stage/app.sqfs" >imhotep-linux-x64.AppImage
 chmod +x imhotep-linux-x64.AppImage
 ./imhotep-linux-x64.AppImage --appimage-extract-and-run --version

@@ -24,6 +24,11 @@ pub enum Operation {
     RenameProject {
         name: String,
     },
+    SwitchVariant {
+        id: String,
+        #[serde(rename = "componentId")]
+        component_id: String,
+    },
     CreateComponent {
         id: String,
     },
@@ -138,6 +143,9 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
 
     for op in operations {
         match op {
+            Operation::SwitchVariant { id, component_id } => {
+                switch_variant(&mut doc, id, component_id)?
+            }
             Operation::CreateNode { node } => {
                 if doc.nodes.iter().any(|n| n.id == node.id) {
                     return Err(CoreError::bad_request("ID já existe"));
@@ -1044,4 +1052,71 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
     }
 
     Ok((frame_id, ops))
+}
+// Keep instance identities and local overrides. Reject structural differences atomically.
+fn switch_variant(doc: &mut Document, root: &str, target: &str) -> CoreResult<()> {
+    let error = || CoreError::bad_request("Escolha uma variante da mesma família e estrutura");
+    let main = doc
+        .node(root)
+        .and_then(|n| n.component_id.as_deref())
+        .and_then(|id| doc.node(id))
+        .ok_or_else(error)?;
+    let set = main.component_set_id.as_deref().ok_or_else(error)?;
+    let variant = doc
+        .node(target)
+        .filter(|n| n.component_main == Some(true) && n.component_set_id.as_deref() == Some(set))
+        .ok_or_else(error)?;
+    let mut queue = vec![(doc.node(root).unwrap(), variant)];
+    let mut updates = vec![];
+    while let Some((instance, src)) = queue.pop() {
+        if instance.node_type != src.node_type || instance.locked {
+            return Err(error());
+        }
+        let old = serde_json::to_value(instance)?;
+        let mut value = serde_json::to_value(src)?;
+        for k in instance
+            .instance_overrides
+            .iter()
+            .map(String::as_str)
+            .chain(["id", "pageId", "parentId", "instanceOverrides"])
+        {
+            if matches!(
+                k,
+                "sourceId"
+                    | "type"
+                    | "componentMain"
+                    | "variant"
+                    | "componentSetId"
+                    | "componentId"
+            ) {
+                continue;
+            }
+            if let Some(v) = old.get(k) {
+                value[k] = v.clone()
+            } else {
+                value.as_object_mut().unwrap().remove(k);
+            }
+        }
+        let mut n: Node = serde_json::from_value(value)?;
+        n.source_id = Some(src.id.clone());
+        n.component_main = None;
+        n.component_id = None;
+        if instance.id == root {
+            n.x = instance.x;
+            n.y = instance.y;
+            n.component_id = Some(src.id.clone());
+        }
+        updates.push(n);
+        let left = doc.children_of(&instance.id);
+        let right = doc.children_of(&src.id);
+        if left.len() != right.len() {
+            return Err(error());
+        }
+        queue.extend(left.into_iter().zip(right));
+    }
+    for n in updates {
+        let id = n.id.clone();
+        *doc.node_mut(&id).unwrap() = n
+    }
+    Ok(())
 }

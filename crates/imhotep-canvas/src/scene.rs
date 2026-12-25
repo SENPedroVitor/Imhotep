@@ -429,6 +429,47 @@ pub fn build_vello_scene(
             w,
         );
     }
+    if props.show_grid {
+        let ink = if props.dark_canvas {
+            Color::WHITE
+        } else {
+            Color::from_rgb8(52, 54, 51)
+        };
+        let step = 10_f64.powf((66. / cam.zoom).log10().ceil());
+        for vertical in [false, true] {
+            let limit = if vertical { viewport_h } else { viewport_w };
+            let offset = if vertical { cam.offset_y } else { cam.offset_x };
+            let bounds = if vertical {
+                Rect::new(0., 0., 24., limit)
+            } else {
+                Rect::new(0., 0., limit, 20.)
+            };
+            scene.fill(Fill::NonZero, dpr, bg, None, &bounds);
+            let mut mark = ((24. - offset) / (cam.zoom * step)).ceil() * step;
+            for _ in 0..256 {
+                let px = offset + mark * cam.zoom;
+                if px >= limit {
+                    break;
+                }
+                let tr = if vertical {
+                    dpr * Affine::translate((1., px)) * Affine::rotate(-std::f64::consts::FRAC_PI_2)
+                } else {
+                    dpr * Affine::translate((px, 2.))
+                };
+                draw_simple_text(
+                    &mut scene,
+                    &format!("{mark:.0}"),
+                    11.5,
+                    400,
+                    "JetBrains Mono",
+                    ink,
+                    tr,
+                    72.,
+                );
+                mark += step;
+            }
+        }
+    }
     scene
 }
 
@@ -544,7 +585,8 @@ fn draw_node_recursive(
             let fw = node.font_weight.unwrap_or(400);
             let fam = node.font_family.as_deref().unwrap_or("Inter");
             let origin = imhotep_layout::responsive::cell_origin(node, rh, fs);
-            draw_simple_text(
+            draw_text_runs(
+                node.emphasis(),
                 scene,
                 node.text.as_deref().unwrap_or(""),
                 fs as f32,
@@ -609,10 +651,18 @@ fn draw_node_recursive(
             }
             let mut active_mask = false;
             for child in children {
-                if child.is_mask {
+                if child.is_mask && child.visible {
                     if let Some(cr) = layout.get(&child.id) {
                         let mpath = node_local_path(child, cr.width, cr.height);
-                        let mtf = world_to_phys * Affine::translate((cr.x, cr.y));
+                        if active_mask {
+                            scene.pop_layer();
+                        }
+                        let mtf = world_to_phys
+                            * Affine::translate((cr.x, cr.y))
+                            * Affine::rotate_about(
+                                child.rotation.unwrap_or_default().to_radians(),
+                                (cr.width / 2., cr.height / 2.),
+                            );
                         scene.push_clip_layer(Fill::NonZero, mtf, &mpath);
                         active_mask = true;
                         continue;
@@ -652,6 +702,29 @@ fn draw_simple_text(
     transform: Affine,
     max_width: f64,
 ) {
+    draw_text_runs(
+        None,
+        scene,
+        text,
+        font_size,
+        weight,
+        family_name,
+        color,
+        transform,
+        max_width,
+    )
+}
+fn draw_text_runs(
+    emphasis: Option<&str>,
+    scene: &mut Scene,
+    text: &str,
+    font_size: f32,
+    weight: u16,
+    family_name: &str,
+    color: Color,
+    transform: Affine,
+    max_width: f64,
+) {
     if text.is_empty() {
         return;
     }
@@ -678,7 +751,23 @@ fn draw_simple_text(
         _ => weight,
     };
     let attrs = Attrs::new().family(family).weight(Weight(weight));
-    buffer.set_text(&mut fs, text, &attrs, Shaping::Advanced, None);
+    if let Some(phrase) = emphasis {
+        let mut parts = Vec::new();
+        let mut start = 0;
+        for (i, part) in text.match_indices(phrase) {
+            if start < i {
+                parts.push((&text[start..i], attrs.clone()))
+            }
+            parts.push((part, attrs.clone().weight(Weight(700))));
+            start = i + part.len();
+        }
+        if start < text.len() {
+            parts.push((&text[start..], attrs.clone()))
+        }
+        buffer.set_rich_text(&mut fs, parts, &attrs, Shaping::Advanced, None);
+    } else {
+        buffer.set_text(&mut fs, text, &attrs, Shaping::Advanced, None);
+    }
     buffer.shape_until_scroll(&mut fs, false);
 
     let mut runs: Vec<(cosmic_text::fontdb::ID, Vec<Glyph>)> = Vec::new();

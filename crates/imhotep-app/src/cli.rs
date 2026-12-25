@@ -14,6 +14,13 @@ use imhotep_storage::{
 
 #[derive(Subcommand)]
 pub enum CliAction {
+    /// Exporta um módulo .ts novo ou aplica propriedades de um módulo exportado.
+    Sync {
+        project_id: String,
+        file: PathBuf,
+        #[arg(long)]
+        apply: bool,
+    },
     /// Compara dois PNGs com Desigma (RGB, antialiasing e SSIM)
     Diff { reference: PathBuf, actual: PathBuf },
     /// Exporta contrato React, avatares e amostras de motion do Rust
@@ -121,6 +128,11 @@ pub enum AvatarAction {
 pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteStore::open(data_dir)?;
     match action {
+        CliAction::Sync {
+            project_id,
+            file,
+            apply,
+        } => crate::sync::sync(&store, &project_id, &file, apply)?,
         CliAction::Semantic { file, width } => {
             let doc = load_imhotep(file)?;
             let doc = match width {

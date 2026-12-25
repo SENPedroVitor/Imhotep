@@ -1,5 +1,7 @@
 # Imhotep
 
+[Guia do Studio 0.9 e resultados de validação](docs/Studio-0.9.md)
+
 [**Baixar para Windows x64 (ZIP)**](https://github.com/SENPedroVitor/Imhotep/releases/latest/download/imhotep-windows-x64.zip) · [**Baixar para Linux x64 (tar.gz)**](https://github.com/SENPedroVitor/Imhotep/releases/latest/download/imhotep-linux-x64.tar.gz) · [Versões e SHA-256](https://github.com/SENPedroVitor/Imhotep/releases/latest)
 
 Extraia o pacote inteiro. No Windows, abra **Imhotep.exe** e mantenha a pasta **engine** ao lado dele. O pacote já inclui o Bun. No Linux x64, a release v0.8.1 em diante é compilada no Ubuntu 22.04 (GLIBC 2.35); versões de GLIBC anteriores não são suportadas. Antes de atualizar, feche o aplicativo e faça backup da pasta **data**.

@@ -134,9 +134,7 @@ impl Document {
             color: "#0F172A1F".into(),
             visible: true,
         }];
-        login
-            .token_bindings
-            .insert("fill".into(), "surface".into());
+        login.token_bindings.insert("fill".into(), "surface".into());
 
         let mut badge = Node::new_rect("Logo Badge", 0.0, 0.0, 52.0, 52.0);
         badge.id = "node-badge".into();
@@ -194,7 +192,8 @@ impl Document {
         input.layout = Some(LayoutMode::Horizontal);
         input.padding = Some(14.0);
 
-        let mut input_text = Node::new_text("Placeholder", 0.0, 0.0, 260.0, 20.0, "pedro@imhotep.dev");
+        let mut input_text =
+            Node::new_text("Placeholder", 0.0, 0.0, 260.0, 20.0, "pedro@imhotep.dev");
         input_text.id = "node-input-text".into();
         input_text.parent_id = Some(input.id.clone());
         input_text.page_id = Some(page_id.clone());
@@ -213,7 +212,8 @@ impl Document {
         btn.padding = Some(14.0);
         btn.token_bindings.insert("fill".into(), "brand".into());
 
-        let mut btn_label = Node::new_text("Label Entrar", 0.0, 0.0, 306.0, 22.0, "Entrar no Estúdio");
+        let mut btn_label =
+            Node::new_text("Label Entrar", 0.0, 0.0, 306.0, 22.0, "Entrar no Estúdio");
         btn_label.id = "node-btn-label".into();
         btn_label.parent_id = Some(btn.id.clone());
         btn_label.page_id = Some(page_id.clone());
@@ -243,14 +243,23 @@ impl Document {
         }];
         dash.token_bindings.insert("fill".into(), "surface".into());
 
-        let mut dash_title = Node::new_text("Título Dashboard", 0.0, 0.0, 464.0, 36.0, "Workspace Nativo");
+        let mut dash_title = Node::new_text(
+            "Título Dashboard",
+            0.0,
+            0.0,
+            464.0,
+            36.0,
+            "Workspace Nativo",
+        );
         dash_title.id = "node-dash-title".into();
         dash_title.parent_id = Some(dash.id.clone());
         dash_title.page_id = Some(page_id.clone());
         dash_title.font_size = Some(24.0);
         dash_title.font_weight = Some(700);
         dash_title.fill = Some("#181920".into());
-        dash_title.token_bindings.insert("fill".into(), "ink".into());
+        dash_title
+            .token_bindings
+            .insert("fill".into(), "ink".into());
 
         let mut grid = Node::new_frame("Cards Grid", 0.0, 0.0, 464.0, 220.0);
         grid.id = "node-grid".into();
@@ -724,6 +733,15 @@ pub struct Node {
 }
 
 impl Node {
+    pub fn emphasis(&self) -> Option<&str> {
+        self.semantic
+            .as_ref()?
+            .props
+            .get("boldPhrase")?
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 10000)
+    }
+
     pub fn base(
         node_type: NodeType,
         name: impl Into<String>,
@@ -837,7 +855,14 @@ impl Node {
         n
     }
 
-    pub fn new_polygon(name: impl Into<String>, x: f64, y: f64, w: f64, h: f64, sides: u32) -> Self {
+    pub fn new_polygon(
+        name: impl Into<String>,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        sides: u32,
+    ) -> Self {
         let mut n = Self::base(NodeType::Polygon, name, x, y, w, h);
         n.fill = Some("#10B981".into());
         n.polygon_sides = Some(sides.clamp(3, 32));

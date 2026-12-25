@@ -86,6 +86,8 @@ enum Message {
     Distribute(bool),
     RecoverLayer(i64, String),
     RepairText,
+    BoldPhrase(String),
+    Swap(String, String),
     CreateComponent,
     NewVariant(String),
     ResetProperties(String),
@@ -637,6 +639,21 @@ impl StudioApp {
                     self.sync_inspector();
                 }
             }
+            Message::BoldPhrase(s) => {
+                if let Some(n) = self.primary_selected() {
+                    let mut sem = n.semantic.clone().unwrap_or_default();
+                    if s.is_empty() {
+                        sem.props.remove("boldPhrase");
+                    } else {
+                        sem.props.insert("boldPhrase".into(), json!(s));
+                    }
+                    self.update_selected_field("semantic", json!(sem));
+                }
+            }
+            Message::Swap(id, component_id) => self.apply_ops(
+                &[Operation::SwitchVariant { id, component_id }],
+                "Trocar variante",
+            ),
             Message::RepairText => {
                 let ops = imhotep_export::review::text_fixes(&self.document);
                 if ops.is_empty() {
@@ -2363,7 +2380,35 @@ impl StudioApp {
                     imhotep_layout::responsive::viewport(&self.document, self.device_width as f64);
                 &copy
             };
-            let svg = imhotep_export::svg::render_svg_body(preview, Some(active_id));
+            let mut simulated = None;
+            for (id, variant) in &proto.variant_overrides {
+                if let Some(set) = preview
+                    .node(id)
+                    .and_then(|n| n.component_id.as_ref())
+                    .and_then(|src| preview.node(src))
+                    .and_then(|src| src.component_set_id.as_ref())
+                {
+                    if let Some(v) = preview.nodes.iter().find(|v| {
+                        v.component_main == Some(true)
+                            && v.component_set_id.as_ref() == Some(set)
+                            && v.variant.as_ref() == Some(variant)
+                    }) {
+                        if let Ok(d) = apply_operations(
+                            simulated.as_ref().unwrap_or(preview),
+                            &[Operation::SwitchVariant {
+                                id: id.clone(),
+                                component_id: v.id.clone(),
+                            }],
+                        ) {
+                            simulated = Some(d)
+                        }
+                    }
+                }
+            }
+            let svg = imhotep_export::svg::render_svg_body(
+                simulated.as_ref().unwrap_or(preview),
+                Some(active_id),
+            );
             let mut devices = Row::new().spacing(4);
             for (w, label) in [
                 (0, "Original"),
@@ -2692,7 +2737,7 @@ impl StudioApp {
                 .padding(5)
                 .style(icon_button_style(p, self.show_grid))
                 .on_press(Message::ToggleGrid),
-                "Alternar grade",
+                "Alternar grade e réguas",
                 Position::Top,
             ))
             .push(hint(
@@ -3460,6 +3505,13 @@ impl StudioApp {
                             .push(rule::horizontal(1).style(subtle_rule_style(p)))
                             .push(text("Tipografia").size(12).color(p.text_primary))
                             .push(
+                                text_input("Trecho em negrito", n.emphasis().unwrap_or(""))
+                                    .on_input(Message::BoldPhrase)
+                                    .style(flat_input_style(p))
+                                    .padding([5, 8])
+                                    .size(12),
+                            )
+                            .push(
                                 text_input("Conteúdo", &self.insp_text)
                                     .on_input(Message::EditText)
                                     .style(flat_input_style(p))
@@ -3608,6 +3660,24 @@ impl StudioApp {
                             button(text("Criar variante").size(12))
                                 .on_press(Message::NewVariant(n.id.clone())),
                         );
+                    }
+                    if let Some(src) = n
+                        .component_id
+                        .as_ref()
+                        .and_then(|id| self.document.node(id))
+                        .filter(|s| s.component_set_id.is_some())
+                    {
+                        col = col.push(text("Variante").size(12));
+                        for v in self.document.nodes.iter().filter(|v| {
+                            v.component_main == Some(true)
+                                && v.component_set_id == src.component_set_id
+                        }) {
+                            col = col.push(
+                                button(text(v.variant.as_deref().unwrap_or(&v.name)).size(12))
+                                    .style(pill_button_style(p, src.id == v.id))
+                                    .on_press(Message::Swap(n.id.clone(), v.id.clone())),
+                            )
+                        }
                     }
                     if n.source_id.is_some() && !n.instance_overrides.is_empty() {
                         col = col.push(
@@ -3954,6 +4024,23 @@ mod tests {
         let _ = app.update(Message::InstantiateComponent(id.clone()));
         let instance = app.primary_selected().unwrap().id.clone();
         app.update_selected_field("radius", json!(13));
+        let alt = app
+            .document
+            .nodes
+            .iter()
+            .find(|n| {
+                n.component_set_id.as_ref() == Some(&set)
+                    && n.component_main == Some(true)
+                    && n.id != id
+            })
+            .unwrap()
+            .id
+            .clone();
+        let _ = app.update(Message::Swap(instance.clone(), alt.clone()));
+        let switched = app.document.node(&instance).unwrap();
+        assert_eq!(switched.component_id.as_ref(), Some(&alt));
+        assert_eq!(switched.radius, Some(13.));
+        let _ = app.update(Message::Swap(instance.clone(), id.clone()));
         assert!(!app
             .document
             .node(&instance)

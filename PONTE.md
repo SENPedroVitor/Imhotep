@@ -160,3 +160,5 @@ Encaminhe via proxy HTTPS ou túnel privado autorizado as rotas /mcp, /.well-kno
 ### Testes opcionais com o editor
 
 Use um projeto descartável aberto. Defina IMHOTEP_TEST_PROJECT com o ID exato. Cada verificação a seguir cria um quadro real. Para `bun run verify:active`, informe IMHOTEP_URL e IMHOTEP_BRIDGE_TOKEN. Para `bun run verify:codex`, informe IMHOTEP_BIN e IMHOTEP_DATA_DIR e tenha o Codex CLI no PATH. Esse teste chama o app-server experimental em perfil temporário e não solicita um turno de modelo.
+
+No portátil 0.9, também é possível executar imhotep update e imhotep rollback. Consulte o [guia](docs/Studio-0.9.md).
