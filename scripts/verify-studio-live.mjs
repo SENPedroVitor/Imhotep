@@ -48,6 +48,12 @@ try {
   const board = JSON.parse(await browser({ cmd: "reference" }));
   assert(board.reference.startsWith("data:image/jpeg;base64,"));
   assert.equal(board.host, "127.0.0.1");
+  const dock = JSON.parse(
+    await browser({ cmd: "go", docked: true, url: web.url.href }),
+  );
+  const png = Buffer.from(dock.png, "base64");
+  assert.equal(png.readUInt32BE(16), 400);
+  assert.equal(png.readUInt32BE(20), 640);
   const file = join(dir, "test.html");
   await writeFile(file, html);
   const project = JSON.parse(

@@ -72,7 +72,8 @@ pub(super) struct Hub {
 fn browser_loop(data: PathBuf, rx: mpsc::Receiver<Value>, tx: mpsc::Sender<Value>) {
     let base = env::current_exe().unwrap().parent().unwrap().join("engine");
     let mut child = None;
-    for msg in rx {
+    for mut msg in rx {
+        msg["docked"] = true.into();
         let result = (|| -> Result<Value, String> {
             if child.is_none() {
                 let mut cmd = if base.join("scripts/native-browser.mjs").exists() {
@@ -126,14 +127,14 @@ fn browser_loop(data: PathBuf, rx: mpsc::Receiver<Value>, tx: mpsc::Sender<Value
                     .filter(|n| n.parent_id.is_none())
                     .map(|n| n.x + n.width + 64.)
                     .fold(0., f64::max);
-                let mut frame = Node::new_frame("Referência web", x, 0., 560., 376.);
+                let mut frame = Node::new_frame("Referência web", x, 0., 400., 696.);
                 frame.page_id = Some(page.into());
                 frame.fill = Some("#FFFFFF".into());
-                let mut img = Node::new_rect("Captura", 0., 0., 560., 320.);
+                let mut img = Node::new_rect("Captura", 0., 0., 400., 640.);
                 img.node_type = NodeType::Image;
                 img.src = Some(src.to_owned());
                 let host = reply["host"].as_str().unwrap_or("Web");
-                let mut label = Node::new_text("Origem", 16., 336., 520., 28., host);
+                let mut label = Node::new_text("Origem", 16., 656., 368., 28., host);
                 for child in [&mut img, &mut label] {
                     child.parent_id = Some(frame.id.clone());
                     child.page_id = frame.page_id.clone();
@@ -166,7 +167,7 @@ fn browser_loop(data: PathBuf, rx: mpsc::Receiver<Value>, tx: mpsc::Sender<Value
         };
         let reply = if let Some(html) = reply["html"].as_str() {
             let import = || -> Result<String, String> {
-                let doc = imhotep_mcp::import_source(html.as_bytes(), "html", 1120, 640)?;
+                let doc = imhotep_mcp::import_source(html.as_bytes(), "html", 400, 640)?;
                 let store = SqliteStore::open(&data).map_err(|e| e.to_string())?;
                 store
                     .create("Captura web", Some(doc))
@@ -292,7 +293,7 @@ impl Hub {
             address: String::new(),
             input: String::new(),
             pos: iced::Point::ORIGIN,
-            size: iced::Size::new(1120., 640.),
+            size: iced::Size::new(400., 640.),
             image: None,
             note: String::new(),
             client: "Aguardando cliente MCP".into(),
@@ -448,7 +449,7 @@ impl StudioApp {
                 if !req["sessionId"].is_null() && req["sessionId"] != h.session {
                     continue;
                 }
-                let open = h.screen == 0;
+                let open = matches!(h.screen, 0 | 2);
                 let target = open
                     && req["projectId"] == self.project_id
                     && req["pageId"] == self.active_page
@@ -659,7 +660,13 @@ impl StudioApp {
                 if h.busy {
                     return Task::none();
                 }
-                let mut msg = json!({"cmd":cmd,"url":h.address,"x":h.pos.x*1120./h.size.width.max(1.),"y":h.pos.y*640./h.size.height.max(1.)});
+                let scale = (h.size.width / 400.).min(h.size.height / 640.).max(0.001);
+                let x = (h.pos.x - h.size.width / 2.) / scale + 200.;
+                let y = (h.pos.y - h.size.height / 2.) / scale + 320.;
+                if cmd == "click" && (!(0.0..400.).contains(&x) || !(0.0..640.).contains(&y)) {
+                    return Task::none();
+                }
+                let mut msg = json!({"cmd":cmd,"url":h.address,"x":x,"y":y});
                 match cmd {
                     "reference" => {
                         msg = json!({"cmd":cmd,"project":self.project_id,"page":self.active_page,"revision":self.revision})
@@ -673,7 +680,7 @@ impl StudioApp {
                     }
                     "up" | "down" => {
                         msg =
-                            json!({"cmd":"scroll","x":500,"y":300,"dy":if cmd=="up"{-480}else{480}})
+                            json!({"cmd":"scroll","x":200,"y":300,"dy":if cmd=="up"{-480}else{480}})
                     }
                     "type" => msg["chars"] = std::mem::take(&mut h.input).into(),
                     "enter" => msg = json!({"cmd":"key","key":"Enter"}),
@@ -693,6 +700,99 @@ fn pill(label: &str, msg: HubMsg, p: Palette, active: bool) -> Element<'static, 
         .into()
 }
 impl StudioApp {
+    pub(super) fn browser_panel(&self, p: Palette) -> Element<'_, Message> {
+        let h = &self.hub;
+        let page: Element<Message> = if let Some(img) = &h.image {
+            sensor(
+                mouse_area(
+                    image(img.clone())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .content_fit(iced::ContentFit::Contain),
+                )
+                .on_scroll(|delta| {
+                    use iced::mouse::ScrollDelta::*;
+                    let (Lines { y, .. } | Pixels { y, .. }) = delta;
+                    Message::Hub(Web(if y > 0. { "up" } else { "down" }))
+                })
+                .on_move(|v| Message::Hub(Point(v)))
+                .on_press(Message::Hub(Web("click"))),
+            )
+            .on_show(|s| Message::Hub(Size(s)))
+            .on_resize(|s| Message::Hub(Size(s)))
+            .into()
+        } else {
+            container(
+                text("Pesquise no Pinterest ou abra uma página de referência.").color(p.text_muted),
+            )
+            .center(Length::Fill)
+            .into()
+        };
+
+        let action = |title: &'static str, cmd| {
+            button(text(title).size(12))
+                .padding([6, 8])
+                .style(pill_button_style(p, false))
+                .on_press(Message::Hub(Web(cmd)))
+        };
+        container(
+            column![
+                row![
+                    text("Navegador").size(16),
+                    space::horizontal(),
+                    pill("Fechar", Go(0), p, false)
+                ]
+                .align_y(Alignment::Center),
+                row![
+                    text_input("URL ou busca no Pinterest", &h.address)
+                        .size(13)
+                        .on_input(|s| Message::Hub(Address(s)))
+                        .on_submit(Message::Hub(Web("go")))
+                        .padding(8),
+                    action("Abrir", "go")
+                ]
+                .spacing(4),
+                row![
+                    action("Voltar", "back"),
+                    action("Avançar", "next"),
+                    action("Atualizar", "reload"),
+                    action("Pinterest", "pins")
+                ]
+                .spacing(5),
+                page,
+                row![
+                    action("Subir", "up"),
+                    action("Descer", "down"),
+                    text_input("Digitar na página", &h.input)
+                        .size(12)
+                        .on_input(|s| Message::Hub(Type(s)))
+                        .on_submit(Message::Hub(Web("type"))),
+                    action("Inserir", "type"),
+                    action("Enter", "enter")
+                ]
+                .spacing(4),
+                row![
+                    action("Criar canvas", "capture"),
+                    action("Página inteira", "full"),
+                    action("Salvar referência", "reference")
+                ]
+                .spacing(4),
+                text(h.note.chars().take(54).collect::<String>())
+                    .size(12)
+                    .color(p.text_muted)
+            ]
+            .spacing(8)
+            .height(Length::Fill),
+        )
+        .width(424)
+        .height(Length::Fill)
+        .padding(12)
+        .style(move |_| container::Style {
+            background: Some(p.bg_panel.into()),
+            ..Default::default()
+        })
+        .into()
+    }
     pub(super) fn hub_view(&self, p: Palette) -> Element<'_, Message> {
         let h = &self.hub;
         let nav = row![
@@ -707,61 +807,6 @@ impl StudioApp {
         .spacing(8)
         .align_y(Alignment::Center);
         let body: Element<Message> = match h.screen {
-            2 => {
-                let page: Element<Message> = if let Some(img) = &h.image {
-                    sensor(
-                        mouse_area(
-                            image(img.clone())
-                                .width(Length::Fill)
-                                .height(Length::Fill)
-                                .content_fit(iced::ContentFit::Fill),
-                        )
-                        .on_move(|v| Message::Hub(Point(v)))
-                        .on_press(Message::Hub(Web("click"))),
-                    )
-                    .on_show(|s| Message::Hub(Size(s)))
-                    .on_resize(|s| Message::Hub(Size(s)))
-                    .into()
-                } else {
-                    container(
-                        text("Pesquise no Pinterest ou abra uma página de referência.")
-                            .color(p.text_muted),
-                    )
-                    .center(Length::Fill)
-                    .into()
-                };
-                column![
-                    row![
-                        pill("Voltar", Web("back"), p, false),
-                        pill("Avançar", Web("next"), p, false),
-                        text_input("Endereço ou pesquisa no Pinterest", &h.address)
-                            .on_input(|s| Message::Hub(Address(s)))
-                            .on_submit(Message::Hub(Web("go")))
-                            .padding(9),
-                        pill("Abrir", Web("go"), p, false),
-                        pill("Pinterest", Web("pins"), p, true)
-                    ]
-                    .spacing(6),
-                    page,
-                    row![
-                        pill("Subir", Web("up"), p, false),
-                        pill("Descer", Web("down"), p, false),
-                        pill("Atualizar", Web("reload"), p, false),
-                        pill("Criar canvas", Web("capture"), p, true),
-                        pill("Página inteira", Web("full"), p, false),
-                        pill("Salvar referência", Web("reference"), p, false),
-                        text_input("Texto para o campo selecionado", &h.input)
-                            .on_input(|s| Message::Hub(Type(s)))
-                            .on_submit(Message::Hub(Web("type"))),
-                        pill("Inserir", Web("type"), p, false),
-                        pill("Enter", Web("enter"), p, false)
-                    ]
-                    .spacing(6),
-                    text(&h.note).size(13)
-                ]
-                .spacing(9)
-                .into()
-            }
             3 => {
                 let mut items=column![text("Ponte com agentes").size(30),text(&h.client).color(p.accent),text("Conecte uma vez e reinicie o cliente. Use o mesmo diretório de dados nas sessões locais.").size(14)].spacing(15);
                 items = items
@@ -1032,6 +1077,17 @@ impl StudioApp {
                 .size(13);
             if !h.running {
                 input = input.on_submit(Message::Hub(Ask))
+            }
+            if !h.running {
+                panel = panel.push(pill(
+                    "Ícones SVG",
+                    Prompt(format!(
+                        "/generate-icons {}",
+                        h.prompt.trim_start_matches("/generate-icons ").trim()
+                    )),
+                    p,
+                    h.prompt.starts_with("/generate-icons"),
+                ));
             }
             panel = panel.push(input).push(if h.running {
                 text("Trabalhando…").size(13).into()

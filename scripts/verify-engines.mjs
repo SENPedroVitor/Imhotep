@@ -26,6 +26,12 @@ function call(name, args, fail = false) {
   if (!fail) return JSON.parse(text);
 }
 try {
+  assert(
+    call("design_skills", {}).some(
+      ([name, body]) =>
+        name === "Ícones SVG" && body.includes("generate-icons"),
+    ),
+  );
   const p = call("create_project", { name: "Workbench" });
   const work = {
     projectId: p.id,
@@ -284,6 +290,7 @@ try {
     fake,
     `#!/usr/bin/env bun
 const prompt=await Bun.stdin.text()
+if(prompt.includes("icon-test")&&(!prompt.includes("pathData")||!prompt.includes("generate-icons/SKILL.md")))process.exit(3)
 if(!prompt.includes("test-input")||Bun.argv.some(a=>["resume","--resume","--session"].includes(a))!==prompt.includes("expect-resume"))process.exit(2)
 console.log(JSON.stringify({type:"thread.started",thread_id:"fake-thread",sessionID:"fake-thread",session_id:"fake-thread"}))
 console.log(JSON.stringify({type:"turn.completed"}))
@@ -299,7 +306,7 @@ console.log(JSON.stringify({type:"turn.completed"}))
   const events = [];
   const run = (extra = {}) =>
     runHarness({ ...opts, ...extra }, fake, (e) => events.push(e));
-  await run();
+  await run({ prompt: "/generate-icons test-input icon-test" });
   await run({ prompt: "test-input expect-resume" });
   await run({ forget: true });
   await run();

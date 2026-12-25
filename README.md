@@ -1,5 +1,13 @@
 # Imhotep
 
+## Studio 0.9.1
+
+No canvas, clique no globo no canto superior direito para alternar entre o inspetor e o navegador. Use a roda para rolar, clique para seguir links e use o campo inferior para digitar na página. O painel usa capturas interativas de uma sessão Chromium de 400 × 640. Requer Edge, Chrome ou Chromium instalado. O agente mantém acesso ao canvas enquanto o painel estiver aberto.
+
+Em Kendrick, escolha **Ícones SVG** e descreva o que deseja, por exemplo `/generate-icons três ícones de notas, clientes e calendário com traço de 2 px`. O agente conectado usa [generate-icons](https://github.com/sergiobanhos/generate-icons) de Sergio Banhos (MIT), incluída em [skills](integrations/studio/skills/generate-icons/SKILL.md). Agentes externos podem consultar `design_skills`. Os scripts opcionais da skill requerem Python.
+
+A exportação React nativa preserva dimensões fracionárias e posições do layout calculado, com fontes WOFF2 incorporadas e vetores SVG. É uma composição fixa para a largura do quadro. Para layouts responsivos, use o exportador semântico. A rasterização do texto pode variar entre navegador e renderizador Rust.
+
 [Guia do Studio 0.9 e resultados de validação](docs/Studio-0.9.md)
 
 [**Baixar para Windows x64 (ZIP)**](https://github.com/SENPedroVitor/Imhotep/releases/latest/download/imhotep-windows-x64.zip) · [**Baixar para Linux x64 (tar.gz)**](https://github.com/SENPedroVitor/Imhotep/releases/latest/download/imhotep-linux-x64.tar.gz) · [Versões e SHA-256](https://github.com/SENPedroVitor/Imhotep/releases/latest)

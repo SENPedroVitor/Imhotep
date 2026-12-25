@@ -96,3 +96,8 @@ As variantes TTF de Inter, JetBrains Mono e Newsreader vêm de google/fonts (ofl
 ## OAuth da ponte MCP
 
 A ponte usa [jose](https://github.com/panva/jose) para validar tokens JWT e consultar as chaves públicas do emissor. A distribuição inclui a [licença MIT e o aviso de copyright](licenses/jose-LICENSE.md).
+
+## generate-icons
+
+[generate-icons](https://github.com/sergiobanhos/generate-icons/tree/e407e6d28d8a6f4c4a81f31da6c7bc18380e7712) — Copyright (c) 2026 Sergio Banhos.
+Skill, references, assets and helper scripts are distributed under the [MIT License](integrations/studio/skills/generate-icons/LICENSE).

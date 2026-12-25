@@ -147,7 +147,7 @@ for await (const line of input) {
       await send({ html });
       continue;
     }
-    const request = { ...msg, w: 1120, h: 640 };
+    const request = { ...msg, w: msg.docked ? 400 : 1120, h: 640 };
     if (msg.query) {
       request.cmd = "go";
       request.url =

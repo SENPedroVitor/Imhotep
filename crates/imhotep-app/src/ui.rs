@@ -1494,7 +1494,7 @@ impl StudioApp {
             Message::ExportAvatarJson => self.export_avatar_json(),
             Message::HoverLayer(id) => self.layer_hover = id,
             Message::KeyboardEvent(key, mods) => {
-                if self.hub.screen != 0 {
+                if !matches!(self.hub.screen, 0 | 2) {
                     return Task::none();
                 }
                 if self.inline_editing.is_some() {
@@ -1516,7 +1516,7 @@ impl StudioApp {
                 });
             }
             Message::Shortcut(key, mods) => {
-                if self.hub.screen != 0 {
+                if !matches!(self.hub.screen, 0 | 2) {
                     return Task::none();
                 }
                 if self.inline_editing.is_some() {
@@ -1879,13 +1879,17 @@ impl StudioApp {
     fn view(&self) -> Element<'_, Message> {
         let p = Palette::for_mode(self.dark_mode);
 
-        if self.hub.screen != 0 {
+        if !matches!(self.hub.screen, 0 | 2) {
             return self.hub_view(p);
         }
         let top_bar = self.view_header_bar(p);
         let left_panel = self.view_left_sidebar(p);
         let center = self.view_canvas_stage(p);
-        let right_panel = self.view_right_inspector(p);
+        let right_panel = if self.hub.screen == 2 {
+            self.browser_panel(p)
+        } else {
+            self.view_right_inspector(p)
+        };
 
         let workspace = row![
             left_panel,
@@ -1911,7 +1915,7 @@ impl StudioApp {
     /// zoom pill, preview, export, and theme toggle.
     fn view_header_bar(&self, p: Palette) -> Element<'_, Message> {
         let mut tabs = Row::new().spacing(4).align_y(Alignment::Center);
-        for (i, label) in [(1, "Início"), (2, "Web"), (3, "Agentes")] {
+        for (i, label) in [(1, "Início"), (3, "Agentes")] {
             tabs = tabs.push(
                 button(text(label).size(12))
                     .padding([5, 7])
@@ -2811,7 +2815,30 @@ impl StudioApp {
         .align_x(Alignment::Center)
         .align_y(Alignment::End);
 
-        let mut layered = stack![canvas_layer, rail_overlay, bottom_pill_overlay]
+        let open = self.hub.screen == 2;
+        let globe = container(hint(
+            button(icons::globe(
+                18.,
+                if open {
+                    iced::Color::WHITE
+                } else {
+                    p.text_primary
+                },
+            ))
+            .padding(10)
+            .style(pill_button_style(p, open))
+            .on_press(Message::Hub(hub::HubMsg::Go(if open { 0 } else { 2 }))),
+            if open {
+                "Fechar navegador"
+            } else {
+                "Abrir navegador"
+            },
+            Position::Left,
+        ))
+        .padding(14)
+        .width(Length::Fill)
+        .align_x(Alignment::End);
+        let mut layered = stack![canvas_layer, rail_overlay, bottom_pill_overlay, globe]
             .width(Length::Fill)
             .height(Length::Fill);
 

@@ -164,7 +164,14 @@ pub fn node_tailwind_classes(doc: &Document, node: &Node) -> String {
 }
 
 pub fn node_react_snippet(doc: &Document, node: &Node, tailwind: bool) -> String {
-    render_jsx(doc, node, tailwind, 0)
+    render_jsx(
+        doc,
+        node,
+        tailwind,
+        0,
+        &imhotep_layout::compute_layout(doc),
+        true,
+    )
 }
 
 /// Exports the document/frame to HTML, React/TSX, or Tailwind/TSX.
@@ -189,10 +196,34 @@ pub fn export_code(
         CodeFormat::React | CodeFormat::Tailwind => {
             let tw = format == CodeFormat::Tailwind;
             let body = root
-                .map(|n| render_jsx(doc, n, tw, 2))
+                .map(|n| render_jsx(doc, n, tw, 2, &imhotep_layout::compute_layout(doc), true))
                 .unwrap_or_else(|| "  <div />".into());
+            use base64::Engine;
+            let mut css = String::new();
+            let faces: [(&str, &[u8]); 3] = [
+                ("Inter", include_bytes!("../../../public/fonts/Inter.woff2")),
+                (
+                    "Newsreader",
+                    include_bytes!("../../../public/fonts/Newsreader.woff2"),
+                ),
+                (
+                    "JetBrains Mono",
+                    include_bytes!("../../../public/fonts/JetBrainsMono.woff2"),
+                ),
+            ];
+            for (name, bytes) in faces {
+                if body.contains(&format!("fontFamily: \"{name}\"")) {
+                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    css.push_str(&format!("@font-face{{font-family:'{name}';src:url(data:font/woff2;base64,{data}) format('woff2');font-weight:100 900}}"));
+                }
+            }
+            let fonts = if css.is_empty() {
+                String::new()
+            } else {
+                format!("<style>{{{}}}</style>", serde_json::to_string(&css)?)
+            };
             Ok(format!(
-                "// Exportado pelo Imhotep Studio (Rust)\nexport default function Design() {{\n  return (\n{body}\n  );\n}}\n"
+                "// Exportado pelo Imhotep Studio (Rust)\nexport default function Design() {{\n  return (<>\n{fonts}\n{body}\n  </>);\n}}\n"
             ))
         }
         CodeFormat::Html => {
@@ -223,7 +254,14 @@ body{{margin:0;min-height:100dvh;display:grid;place-items:center;background:#141
     }
 }
 
-fn render_jsx(doc: &Document, node: &Node, tailwind: bool, indent: usize) -> String {
+fn render_jsx(
+    doc: &Document,
+    node: &Node,
+    tailwind: bool,
+    indent: usize,
+    layout: &std::collections::HashMap<String, imhotep_layout::ComputedRect>,
+    root: bool,
+) -> String {
     let pad = " ".repeat(indent);
     let tag = node
         .semantic_tag
@@ -240,42 +278,164 @@ fn render_jsx(doc: &Document, node: &Node, tailwind: bool, indent: usize) -> Str
         String::new()
     };
 
-    let mut style_entries = Vec::new();
-    style_entries.push(format!("width: {}", node.width.round() as i64));
-    style_entries.push(format!("height: {}", node.height.round() as i64));
-    if node.node_type == NodeType::Text {
-        if let Some(family) = &node.font_family {
-            style_entries.push(format!(
-                "fontFamily: {}",
-                serde_json::to_string(family).unwrap()
-            ));
+    let r = layout.get(&node.id);
+    let (w, h) = r
+        .map(|r| (r.width, r.height))
+        .unwrap_or((node.width, node.height));
+    let mut style_entries = vec![format!(
+        r#"width: {w}, height: {h}, boxSizing: "border-box", margin: 0, padding: 0, border: 0, display: "block""#
+    )];
+    if root {
+        style_entries.push(r#"position: "relative", isolation: "isolate""#.into());
+    } else {
+        let parent = node.parent_id.as_ref().and_then(|id| layout.get(id));
+        let (x, y) = r
+            .zip(parent)
+            .map(|(r, p)| (r.x - p.x, r.y - p.y))
+            .unwrap_or((node.x, node.y));
+        style_entries.push(format!(r#"position: "absolute", left: {x}, top: {y}"#));
+    }
+    let vector = matches!(
+        node.node_type,
+        NodeType::Path
+            | NodeType::Icon
+            | NodeType::Star
+            | NodeType::Polygon
+            | NodeType::Line
+            | NodeType::Arrow
+            | NodeType::Avatar
+    );
+    if !vector {
+        if let Some(op) = node.opacity {
+            style_entries.push(format!("opacity: {op}"));
         }
-        if let Some(size) = doc.resolve_number(node, "fontSize") {
-            style_entries.push(format!("fontSize: {size}"));
-        }
-        if let Some(weight) = node.font_weight {
-            style_entries.push(format!("fontWeight: {weight}"));
+        if let Some(rot) = node.rotation {
+            style_entries.push(format!(r#"transform: "rotate({rot}deg)""#));
         }
     }
-    if !tailwind {
-        if let Some(fill) = doc.resolve_color(node, "fill") {
-            if fill != "none" {
-                let k = if node.node_type == NodeType::Text {
-                    "color"
-                } else {
-                    "background"
-                };
-                style_entries.push(format!(r#"{k}: "{fill}""#));
+    if node.clip == Some(true) {
+        style_entries.push(r#"overflow: "hidden""#.into());
+    }
+    if node.node_type == NodeType::Image {
+        style_entries.push(r#"objectFit: "cover""#.into());
+    }
+    if node.node_type == NodeType::Text {
+        let fs = doc.resolve_number(node, "fontSize").unwrap_or(16.);
+        let (tx, ty) = imhotep_layout::responsive::cell_origin(node, h, fs);
+        style_entries.push(format!(r#"fontFamily: {}, fontSize: {fs}, fontWeight: {}, lineHeight: "{}px", whiteSpace: "pre-wrap", textRendering: "geometricPrecision", fontOpticalSizing: "none", paddingLeft: {tx}, paddingTop: {ty}"#,serde_json::to_string(node.font_family.as_deref().unwrap_or("Inter")).unwrap(),node.font_weight.unwrap_or(400),(fs*1.35).max(12.)));
+    }
+    let mut bg = "transparent".to_string();
+    if !vector {
+        let stops = |stops: &[imhotep_core::GradientStop]| {
+            stops
+                .iter()
+                .map(|s| format!("{} {}%", s.color, s.offset * 100.))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let mut color = None;
+        for paint in node.effective_fills(doc) {
+            let value = match paint {
+                Paint::Solid {
+                    color,
+                    visible: true,
+                    ..
+                } => color,
+                Paint::LinearGradient {
+                    angle,
+                    stops: ref list,
+                    visible: true,
+                    ..
+                } => format!("linear-gradient({}deg,{})", angle + 90., stops(list)),
+                Paint::RadialGradient {
+                    cx,
+                    cy,
+                    r,
+                    stops: ref list,
+                    visible: true,
+                    ..
+                } => format!(
+                    "radial-gradient(ellipse {}% {}% at {}% {}%,{})",
+                    r * 100.,
+                    r * 100.,
+                    cx * 100.,
+                    cy * 100.,
+                    stops(list)
+                ),
+                _ => continue,
+            };
+            color = Some(value);
+            break;
+        }
+        if node.node_type == NodeType::Text {
+            style_entries.push(format!(
+                "color: {}",
+                serde_json::to_string(&color.as_deref().unwrap_or("#181920")).unwrap()
+            ));
+        } else if let Some(c) = color {
+            bg = c;
+        }
+        let mut shadows = Vec::new();
+        if let Some(c) = doc.resolve_color(node, "stroke").filter(|c| c != "none") {
+            let half = doc.resolve_number(node, "strokeWidth").unwrap_or(1.) / 2.;
+            shadows.push(format!("inset 0 0 0 {half}px {c},0 0 0 {half}px {c}"));
+        }
+        for effect in &node.effects {
+            match effect {
+                imhotep_core::Effect::DropShadow {
+                    x,
+                    y,
+                    blur,
+                    spread,
+                    color,
+                    visible: true,
+                }
+                | imhotep_core::Effect::InnerShadow {
+                    x,
+                    y,
+                    blur,
+                    spread,
+                    color,
+                    visible: true,
+                } => {
+                    let prefix = if matches!(effect, imhotep_core::Effect::InnerShadow { .. }) {
+                        "inset "
+                    } else {
+                        ""
+                    };
+                    shadows.push(format!("{prefix}{x}px {y}px {blur}px {spread}px {color}"));
+                }
+                _ => {}
             }
         }
-        if let Some(rad) = doc.resolve_number(node, "radius") {
-            if rad > 0.0 {
-                style_entries.push(format!("borderRadius: {}", rad.round() as i64));
-            }
+        if !shadows.is_empty() {
+            style_entries.push(format!(
+                "boxShadow: {}",
+                serde_json::to_string(&shadows.join(",")).unwrap()
+            ));
         }
+    }
+    style_entries.push(format!(
+        "background: {}",
+        serde_json::to_string(&bg).unwrap()
+    ));
+    if node.node_type == NodeType::Ellipse {
+        style_entries.push(r#"borderRadius: "50%""#.into());
+    } else if let Some(rad) = doc.resolve_number(node, "radius") {
+        style_entries.push(format!("borderRadius: {rad}"));
     }
     let style_attr = format!(" style={{{{ {} }}}}", style_entries.join(", "));
 
+    if vector {
+        use base64::Engine;
+        let svg = render_svg(doc, Some(&node.id));
+        let data = base64::engine::general_purpose::STANDARD.encode(svg);
+        return format!(
+            r#"{pad}<img data-node-id="{}" src="data:image/svg+xml;base64,{data}" alt="{}"{style_attr} />"#,
+            escape_xml(&node.id),
+            escape_xml(&node.name)
+        );
+    }
     if tag == "input" {
         return format!(
             r#"{pad}<input data-node-id="{}"{class_attr}{style_attr} />"#,
@@ -294,9 +454,22 @@ fn render_jsx(doc: &Document, node: &Node, tailwind: bool, indent: usize) -> Str
 
     let children = doc.children_of(&node.id);
     if node.node_type == NodeType::Text {
-        let txt = serde_json::to_string(node.text.as_deref().unwrap_or("")).unwrap_or_default();
+        let value = node.text.as_deref().unwrap_or("");
+        let expr = |t: &str| format!("{{{}}}", serde_json::to_string(t).unwrap());
+        let txt = if let Some(phrase) = node.emphasis() {
+            value
+                .split(phrase)
+                .map(expr)
+                .collect::<Vec<_>>()
+                .join(&format!(
+                    "<strong style={{{{fontWeight:700}}}}>{}</strong>",
+                    expr(phrase)
+                ))
+        } else {
+            expr(value)
+        };
         return format!(
-            r#"{pad}<{tag} data-node-id="{}"{class_attr}{style_attr}>{{{txt}}}</{tag}>"#,
+            r#"{pad}<{tag} data-node-id="{}"{class_attr}{style_attr}>{txt}</{tag}>"#,
             escape_xml(&node.id)
         );
     }
@@ -310,7 +483,8 @@ fn render_jsx(doc: &Document, node: &Node, tailwind: bool, indent: usize) -> Str
 
     let inner: Vec<String> = children
         .into_iter()
-        .map(|c| render_jsx(doc, c, tailwind, indent + 2))
+        .filter(|c| c.visible)
+        .map(|c| render_jsx(doc, c, tailwind, indent + 2, layout, false))
         .collect();
     format!(
         "{pad}<{tag} data-node-id=\"{}\"{class_attr}{style_attr}>\n{}\n{pad}</{tag}>",
