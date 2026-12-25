@@ -29,8 +29,50 @@ pub fn sync(
     id: &str,
     file: &Path,
     apply: bool,
+    out: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let record = store.get(id)?;
+    if file.extension().is_some_and(|x| x == "tsx" || x == "jsx") {
+        if std::fs::metadata(file)?.len() > 2_000_000 {
+            return Err("TSX grande demais".into());
+        }
+        let doc = &record.document;
+        let instances:Vec<_>=doc.nodes.iter().filter(|n|!n.locked).filter_map(|n|{
+            let main=doc.node(n.component_id.as_deref()?)?;
+            let set=main.component_set_id.as_deref()?;
+            let options:Vec<_>=doc.nodes.iter().filter(|v|v.component_main==Some(true)&&v.component_set_id.as_deref()==Some(set)).map(|v|json!({"variant":v.variant,"id":v.id})).collect();
+            let name=main.semantic.as_ref().and_then(|s|s.component.as_deref()).unwrap_or(&main.name);
+            Some(json!({"id":n.id,"name":name,"variant":main.variant,"component":main.id,"options":options}))
+        }).collect();
+        let report = imhotep_mcp::sync_components(
+            &json!({"instances":instances,"source":std::fs::read_to_string(file)?,"direction":if out.is_some(){"out"}else{"in"}}),
+        )?;
+        if let Some(path) = out {
+            use std::io::Write;
+            let text = report["output"].as_str().ok_or("TSX ausente")?;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)?
+                .write_all(text.as_bytes())?;
+            return Ok(());
+        }
+        println!("{}", report);
+        if !apply {
+            return Ok(());
+        }
+        let mut ops = Vec::new();
+        for v in report["changes"].as_array().ok_or("changes")? {
+            ops.push(Operation::SwitchVariant {
+                id: v["id"].as_str().ok_or("id")?.into(),
+                component_id: v["componentId"].as_str().ok_or("componentId")?.into(),
+            });
+        }
+        return commit(store, id, record.revision, ops);
+    }
+    if out.is_some() {
+        return Err("Use --out com TSX ou JSX".into());
+    }
     let mut layers = Map::new();
     for node in &record.document.nodes {
         if node.locked {
@@ -92,6 +134,14 @@ pub fn sync(
             });
         }
     }
+    commit(store, id, record.revision, ops)
+}
+fn commit(
+    store: &SqliteStore,
+    id: &str,
+    revision: i64,
+    ops: Vec<Operation>,
+) -> Result<(), Box<dyn std::error::Error>> {
     if ops.is_empty() {
         println!("Sem alterações");
         return Ok(());
@@ -101,7 +151,7 @@ pub fn sync(
         &MutateRequest {
             author: "TypeScript".into(),
             operation_id: new_id(),
-            base_revision: record.revision,
+            base_revision: revision,
             operations: Some(ops),
             restore_revision: None,
             spec: None,

@@ -535,8 +535,9 @@ fn draw_node_recursive(
     }
 
     // Drop shadows (soft multi-ring approximation for crisp GPU shadow)
-    for eff in &node.effects {
+    for eff in node.effects.iter().rev() {
         if let Effect::DropShadow {
+            spread,
             x,
             y,
             blur,
@@ -547,7 +548,11 @@ fn draw_node_recursive(
         {
             if let Some(col) = hex_to_vello_color(color, 1.0) {
                 let rad = doc.resolve_number(node, "radius").unwrap_or(0.0);
-                let rect = Rect::new(*x, *y, *x + rw, *y + rh);
+                let rect = Rect::new(x - spread, y - spread, x + rw + spread, y + rh + spread);
+                if rect.width() <= 0. || rect.height() <= 0. {
+                    continue;
+                }
+                let rad = (rad + spread).max(0.);
                 scene.draw_blurred_rounded_rect(local_tf, rect, col, rad, (*blur / 2.0).max(0.5));
             }
         }

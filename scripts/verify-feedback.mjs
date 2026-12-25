@@ -1,0 +1,113 @@
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+const dir = mkdtempSync(join(tmpdir(), "imhotep-review-"));
+const run = (args, input) =>
+  execFileSync(process.env.IMHOTEP_BIN, ["--data-dir", dir, ...args], {
+    input,
+    encoding: "utf8",
+    maxBuffer: 16e6,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+function call(name, args) {
+  const response = JSON.parse(
+    run(
+      ["mcp"],
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }) + "\n",
+    ),
+  );
+  const r = response.result;
+  if (!r || r.isError) throw Error(JSON.stringify(response).slice(0, 700));
+  return JSON.parse(r.content[0].text);
+}
+try {
+  const p = call("create_project", { name: "Feedback" });
+  const projectId = p.id;
+  const draw = call("design_jsx", {
+    projectId,
+    baseRevision: p.revision,
+    operationId: "responsive",
+    author: "test",
+    mode: "commit",
+    chunks: [
+      '<Frame width={1024} height={360} layout="horizontal" responsive="stack" padding={24} mobilePadding={16} mobileGap={12} gap={24} fill="#ffffff"><Frame width={440} height={210} fill="#bbddff"><Text x={16} y={16} width={300} height={56} fontFamily="Newsreader" fontSize={40} fill="#123456">Imhotep</Text></Frame><Frame width={440} height={210} fill="#ffbbcc" /></Frame>',
+    ],
+  });
+  const id = draw.document.nodes.find(
+    (n) => n.id.startsWith("jsx-responsive") && !n.parentId,
+  ).id;
+  const report = call("verify_react", {
+    projectId,
+    frameId: id,
+    widths: [390, 768],
+    includeCode: true,
+  });
+  const { code, ...metrics } = report;
+  console.log("Ajuste de texto", metrics.correction);
+  assert(report.before[0].changed > report.after[0].changed);
+  assert(code.includes("ResizeObserver"));
+  assert.equal(report.after.length, 3);
+  for (const [i, r] of report.after.entries()) {
+    assert.equal(r.width, r.renderedWidth);
+    assert.equal(r.height, r.renderedHeight);
+    assert(r.changed <= report.before[i].changed);
+    assert(r.error <= report.before[i].error);
+  }
+  assert.equal(report.after[1].height, 464);
+  const create = (id, variant) => ({
+    type: "create_node",
+    node: {
+      id,
+      pageId: p.document.pages[0].id,
+      name: "Button",
+      type: "frame",
+      x: 0,
+      y: 0,
+      width: 140,
+      height: 48,
+      componentMain: true,
+      componentSetId: "actions",
+      variant,
+    },
+  });
+  call("apply_patch", {
+    projectId,
+    author: "test",
+    operationId: "variants",
+    baseRevision: draw.revision,
+    operations: [
+      create("light", "light"),
+      create("dark", "dark"),
+      {
+        type: "instantiate_component",
+        componentId: "light",
+        id: "button",
+        x: 1280,
+        y: 0,
+      },
+    ],
+  });
+  const path = join(dir, "Screen.tsx"),
+    out = join(dir, "Updated.tsx");
+  const original =
+    'export function Screen(){return <Button variant="dark">Enviar</Button>}';
+  writeFileSync(path, original);
+  const sync = (...args) => run(["cli", "sync", projectId, path, ...args]);
+  assert.equal(JSON.parse(sync()).changes[0].componentId, "dark");
+  sync("--out", out);
+  assert.equal(readFileSync(out, "utf8"), original.replace("dark", "light"));
+  sync("--apply");
+  assert.equal(JSON.parse(sync()).changes.length, 0);
+  writeFileSync(path, "const b=<Button variant={theme}/>");
+  assert.throws(() => sync("--apply"));
+  console.log("Sincronização TSX e verificação em três tamanhos OK");
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}

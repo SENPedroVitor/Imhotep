@@ -18,21 +18,24 @@ pub fn escape_xml(s: &str) -> String {
 /// Renders an entire page or a single frame into a standalone SVG document.
 pub fn render_svg(doc: &Document, frame_id: Option<&str>) -> String {
     use base64::Engine;
-    let mut svg=render_svg_body(doc,frame_id);
-    let mut css=String::new();
-    for (name,bytes) in imhotep_core::fonts::FACES {
+    let mut svg = render_svg_body(doc, frame_id);
+    let mut css = String::new();
+    for (name, bytes) in imhotep_core::fonts::FACES {
         if svg.contains(&format!("font-family=\"{name}\"")) {
-            let encoded=base64::engine::general_purpose::STANDARD.encode(bytes);
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
             let _=write!(css,"@font-face{{font-family:'{name}';src:url(data:font/ttf;base64,{encoded}) format('truetype');font-weight:100 900}}");
         }
     }
-    if !css.is_empty(){
-        svg.insert_str(svg.find("<defs>").unwrap()+6,&format!("<style>{css}</style>"));
+    if !css.is_empty() {
+        svg.insert_str(
+            svg.find("<defs>").unwrap() + 6,
+            &format!("<style>{css}</style>"),
+        );
     }
     svg
 }
 
-pub fn render_svg_body(doc:&Document,frame_id:Option<&str>)->String{
+pub fn render_svg_body(doc: &Document, frame_id: Option<&str>) -> String {
     let rects = compute_layout(doc);
 
     let (vx, vy, vw, vh, roots): (f64, f64, f64, f64, Vec<&Node>) = if let Some(fid) = frame_id {
@@ -129,55 +132,80 @@ fn render_node_svg(
         }
     };
 
-    // Effects filter
-    let mut filter_attr = String::new();
-    for eff in &node.effects {
-        match eff {
-            Effect::DropShadow {
-                x,
-                y,
-                blur,
-                color,
-                visible: true,
-                ..
-            } => {
-                *def_counter += 1;
-                let fid = format!("eff-{}", *def_counter);
+    let mut filters = String::new();
+    let mut layers = String::new();
+    for (i, eff) in node.effects.iter().enumerate().rev() {
+        if let Effect::DropShadow {
+            x,
+            y,
+            blur,
+            spread,
+            color,
+            visible: true,
+        } = eff
+        {
+            let mut input = "SourceAlpha".to_owned();
+            if *spread != 0. {
+                let op = if *spread > 0. { "dilate" } else { "erode" };
                 let _ = write!(
-                    defs,
-                    r#"<filter id="{fid}" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="{x:.2}" dy="{y:.2}" stdDeviation="{:.2}" flood-color="{}"/></filter>"#,
-                    blur / 2.0,
-                    escape_xml(color)
+                    filters,
+                    r#"<feMorphology in="SourceAlpha" operator="{op}" radius="{}" result="spread{i}"/>"#,
+                    spread.abs()
                 );
-                filter_attr = format!(r#" filter="url(#{fid})""#);
+                input = format!("spread{i}");
             }
-            Effect::LayerBlur {
-                radius,
-                visible: true,
-            } => {
-                *def_counter += 1;
-                let fid = format!("blur-{}", *def_counter);
-                let _ = write!(
-                    defs,
-                    r#"<filter id="{fid}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="{:.2}"/></filter>"#,
-                    radius / 2.0
-                );
-                filter_attr = format!(r#" filter="url(#{fid})""#);
-            }
-            _ => {}
+            let _ = write!(
+                filters,
+                r#"<feGaussianBlur in="{input}" stdDeviation="{}"/><feOffset dx="{x}" dy="{y}" result="offset{i}"/><feFlood flood-color="{}"/><feComposite in2="offset{i}" operator="in" result="shadow{i}"/>"#,
+                blur / 2.,
+                escape_xml(color)
+            );
+            let _ = write!(layers, r#"<feMergeNode in="shadow{i}"/>"#);
         }
+    }
+    if !layers.is_empty() {
+        let _ = write!(
+            filters,
+            r#"<feMerge>{layers}<feMergeNode in="SourceGraphic"/></feMerge>"#
+        );
+    }
+    for eff in &node.effects {
+        if let Effect::LayerBlur {
+            radius,
+            visible: true,
+        } = eff
+        {
+            let _ = write!(
+                filters,
+                r#"<feGaussianBlur stdDeviation="{}"/>"#,
+                radius / 2.
+            );
+        }
+    }
+    let mut filter_attr = String::new();
+    if !filters.is_empty() {
+        *def_counter += 1;
+        let fid = format!("eff-{}", *def_counter);
+        let _ = write!(
+            defs,
+            r#"<filter id="{fid}" x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB">{filters}</filter>"#
+        );
+        filter_attr = format!(r#" filter="url(#{fid})""#);
     }
 
     let fills = node.effective_fills(doc);
     let fill_attr = if let Some(first) = fills.iter().find(|p| is_paint_visible(p)) {
-        paint_to_svg_attr(first, defs, def_counter)
+        paint_to_svg_attr(first, defs, def_counter, r.width, r.height)
     } else {
         "none".to_string()
     };
 
     let strokes = node.effective_strokes(doc);
     let (stroke_attr, stroke_w) = if let Some(st) = strokes.first() {
-        (paint_to_svg_attr(&st.paint, defs, def_counter), st.width)
+        (
+            paint_to_svg_attr(&st.paint, defs, def_counter, r.width, r.height),
+            st.width,
+        )
     } else {
         ("none".to_string(), 0.0)
     };
@@ -235,9 +263,17 @@ fn render_node_svg(
                     body,
                     r#"<text x="{tx}" y="{ly:.2}" font-family="{}" font-size="{fs:.2}" font-weight="{fw}" fill="{text_fill}">{}</text>"#,
                     escape_xml(fam),
-                    if let Some(phrase)=node.emphasis(){
-                        line.split(phrase).map(escape_xml).collect::<Vec<_>>().join(&format!("<tspan font-weight=\"700\">{}</tspan>",escape_xml(phrase)))
-                    }else{escape_xml(line)}
+                    if let Some(phrase) = node.emphasis() {
+                        line.split(phrase)
+                            .map(escape_xml)
+                            .collect::<Vec<_>>()
+                            .join(&format!(
+                                "<tspan font-weight=\"700\">{}</tspan>",
+                                escape_xml(phrase)
+                            ))
+                    } else {
+                        escape_xml(line)
+                    }
                 );
             }
         }
@@ -261,11 +297,7 @@ fn render_node_svg(
         NodeType::Avatar => {
             if let Some(props) = node.avatar.as_ref() {
                 body.push_str(&imhotep_core::avatar_svg_fragment(
-                    &node.id,
-                    &node.name,
-                    props,
-                    r.width,
-                    r.height,
+                    &node.id, &node.name, props, r.width, r.height,
                 ));
             }
         }
@@ -313,8 +345,15 @@ fn render_node_svg(
                         let cid = format!("mask-{}", *def_counter);
                         let path = node_local_path(child, m.width, m.height);
                         let d = serialize_svg_path(&path);
-                        let _ = write!(defs, r#"<clipPath id="{cid}"><path d="{d}" transform="translate({} {}) rotate({} {} {})"/></clipPath>"#,
-                            m.x, m.y, child.rotation.unwrap_or_default(), m.width / 2., m.height / 2.);
+                        let _ = write!(
+                            defs,
+                            r#"<clipPath id="{cid}"><path d="{d}" transform="translate({} {}) rotate({} {} {})"/></clipPath>"#,
+                            m.x,
+                            m.y,
+                            child.rotation.unwrap_or_default(),
+                            m.width / 2.,
+                            m.height / 2.
+                        );
                         let _ = write!(body, r#"<g clip-path="url(#{cid})">"#);
                         masked = true;
                     }
@@ -335,7 +374,7 @@ fn render_node_svg(
     body.push_str("</g>");
 }
 
-fn is_paint_visible(p: &Paint) -> bool {
+pub(crate) fn is_paint_visible(p: &Paint) -> bool {
     match p {
         Paint::Solid { visible, .. }
         | Paint::LinearGradient { visible, .. }
@@ -344,57 +383,81 @@ fn is_paint_visible(p: &Paint) -> bool {
     }
 }
 
-fn paint_to_svg_attr(paint: &Paint, defs: &mut String, def_counter: &mut usize) -> String {
-    match paint {
-        Paint::Solid { color, .. } => escape_xml(color),
-        Paint::LinearGradient { angle, stops, .. } => {
-            *def_counter += 1;
-            let gid = format!("grad-{}", *def_counter);
+pub(crate) fn paint_to_svg_attr(
+    paint: &Paint,
+    defs: &mut String,
+    def_counter: &mut usize,
+    w: f64,
+    h: f64,
+) -> String {
+    use imhotep_core::model::{format_hex_color, parse_hex_color};
+    let rgba = |color: &str, opacity: f64| {
+        if let Some((r, g, b, a)) = parse_hex_color(color) {
+            format_hex_color(r, g, b, (a as f64 * opacity.clamp(0., 1.)).round() as u8)
+        } else {
+            escape_xml(color)
+        }
+    };
+    *def_counter += 1;
+    let gid = format!("grad-{}", *def_counter);
+    let (kind, stops, opacity) = match paint {
+        Paint::Solid { color, opacity, .. } => return rgba(color, *opacity),
+        Paint::LinearGradient {
+            angle,
+            stops,
+            opacity,
+            ..
+        } => {
             let rad = angle.to_radians();
-            let x1 = 50.0 - 50.0 * rad.cos();
-            let y1 = 50.0 - 50.0 * rad.sin();
-            let x2 = 50.0 + 50.0 * rad.cos();
-            let y2 = 50.0 + 50.0 * rad.sin();
+            let dx = w * rad.cos() / 2.;
+            let dy = h * rad.sin() / 2.;
             let _ = write!(
                 defs,
-                r#"<linearGradient id="{gid}" x1="{x1:.1}%" y1="{y1:.1}%" x2="{x2:.1}%" y2="{y2:.1}%">"#
+                r#"<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="{}" y1="{}" x2="{}" y2="{}">"#,
+                w / 2. - dx,
+                h / 2. - dy,
+                w / 2. + dx,
+                h / 2. + dy
             );
-            for s in stops {
-                let _ = write!(
-                    defs,
-                    r#"<stop offset="{:.1}%" stop-color="{}"/>"#,
-                    s.offset * 100.0,
-                    escape_xml(&s.color)
-                );
-            }
-            defs.push_str("</linearGradient>");
-            format!("url(#{gid})")
+            ("linearGradient", stops, *opacity)
         }
-        Paint::RadialGradient { cx, cy, stops, .. }
-        | Paint::AngularGradient { cx, cy, stops, .. } => {
-            *def_counter += 1;
-            let gid = format!("rgrad-{}", *def_counter);
-            let radius = match paint {
-                Paint::RadialGradient { r, .. } => *r,
-                _ => 0.5,
+        Paint::RadialGradient {
+            cx,
+            cy,
+            stops,
+            opacity,
+            ..
+        }
+        | Paint::AngularGradient {
+            cx,
+            cy,
+            stops,
+            opacity,
+            ..
+        } => {
+            let r = if let Paint::RadialGradient { r, .. } = paint {
+                *r
+            } else {
+                0.5
             };
             let _ = write!(
                 defs,
-                r#"<radialGradient id="{gid}" cx="{:.1}%" cy="{:.1}%" r="{:.1}%">"#,
-                cx * 100.0,
-                cy * 100.0,
-                radius * 100.0
+                r#"<radialGradient id="{gid}" gradientUnits="userSpaceOnUse" cx="{}" cy="{}" r="{}">"#,
+                cx * w,
+                cy * h,
+                (r * w.max(h)).max(1.)
             );
-            for s in stops {
-                let _ = write!(
-                    defs,
-                    r#"<stop offset="{:.1}%" stop-color="{}"/>"#,
-                    s.offset * 100.0,
-                    escape_xml(&s.color)
-                );
-            }
-            defs.push_str("</radialGradient>");
-            format!("url(#{gid})")
+            ("radialGradient", stops, *opacity)
         }
+    };
+    for stop in stops {
+        let _ = write!(
+            defs,
+            r#"<stop offset="{}" stop-color="{}"/>"#,
+            stop.offset,
+            rgba(&stop.color, opacity)
+        );
     }
+    let _ = write!(defs, "</{kind}>");
+    format!("url(#{gid})")
 }

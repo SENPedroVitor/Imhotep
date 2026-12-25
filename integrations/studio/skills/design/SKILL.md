@@ -14,3 +14,5 @@ Use `collab_state` com projectId. Aplique update (base64, Yjs v1) a um Y.Doc nov
 ### Desenhar na janela aberta
 
 Quando o usuário pedir uma tela no aplicativo, chame get_active_canvas primeiro. Se o editor não responder ou editorOpen for falso, peça para abrir um canvas na instalação conectada. Nunca escolha o primeiro projeto por conveniência. Copie sessionId, projectId, pageId e baseRevision para draw_on_canvas. Informe author, operationId exclusivo e jsx com um Frame raiz. Omita x e y para posicionar ao lado dos quadros. Defina width e height de Text para acomodar quebras. Em caso de falha de transporte repita a mesma operação com os mesmos argumentos. Em conflito consulte o estado novamente. Se saved for verdadeiro e editorConfirmed falso, informe que a gravação ficou sem confirmação visual e consulte o canvas de novo. Não duplique o quadro. Confira render_frame com projectId e frameId e revise a imagem antes de concluir.
+
+Para adaptar a mesma composição ao celular, use layout="horizontal" responsive="stack" mobileGap={12} mobilePadding={16}. Use responsive="fluid" para preservar a direção. Confira as larguras com review_layout e verify_react.

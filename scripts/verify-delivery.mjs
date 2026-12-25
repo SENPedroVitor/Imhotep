@@ -66,6 +66,33 @@ try {
       {
         type: "create_node",
         node: {
+          ...create("masked", 24).node,
+          parentId: "end",
+          y: 300,
+          width: 150,
+          height: 100,
+        },
+      },
+      ...[
+        ["maskA", 10, 20, true, "#000000"],
+        ["backgroundA", 0, 145, false, "#cc6600"],
+        ["maskB", 80, 40, true, "#000000"],
+        ["backgroundB", 0, 145, false, "#444488"],
+      ].map(([id, x, width, isMask, fill]) => ({
+        type: "create_node",
+        node: {
+          ...create(id, x).node,
+          parentId: "masked",
+          type: "rectangle",
+          height: 80,
+          width,
+          isMask,
+          fill,
+        },
+      })),
+      {
+        type: "create_node",
+        node: {
           ...create("title", 24).node,
           type: "text",
           parentId: "end",
@@ -118,6 +145,12 @@ try {
       },
     ],
   });
+  const measured = call("verify_react", {
+    projectId: project.id,
+    frameId: "end",
+  });
+  assert(measured.after[0].bounds?.top >= 190 || !measured.after[0].changed);
+  assert(measured.after[0].changed <= measured.before[0].changed);
   const html = run([
     "cli",
     "export",

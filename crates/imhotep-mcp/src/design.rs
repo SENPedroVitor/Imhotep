@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 
 pub fn tools() -> [Value; 2] {
     [
-        json!({"name":"design_jsx","description":"OpenPencil JSX. Send cumulative chunks on every call with same operationId and baseRevision. preview (default) is transient, cancel clears, commit saves one validated revision. Root Frame. Children Frame, Rectangle, Ellipse, Text, Button, Input, Navigation, Card, Avatar. Literal attributes only. Example: <Frame width={390} height={500} layout=\"vertical\"><Text>Hello</Text></Frame>","inputSchema":{"type":"object","required":["projectId","author","operationId","baseRevision"],"properties":{
+        json!({"name":"design_jsx","description":"OpenPencil JSX. Send cumulative chunks on every call with same operationId and baseRevision. preview (default) is transient, cancel clears, commit saves one validated revision. Root Frame. Children Frame, Rectangle, Ellipse, Text, Button, Input, Navigation, Card, Avatar. Literal attributes only. Use responsive='stack' with layout='horizontal' to stack at 600px, mobileGap={12}, mobilePadding={16} or responsive='fluid' for vertical layouts. Example: <Frame width={390} height={500} layout=\"vertical\"><Text>Hello</Text></Frame>","inputSchema":{"type":"object","required":["projectId","author","operationId","baseRevision"],"properties":{
           "projectId":{"type":"string"},"author":{"type":"string"},"baseRevision":{"type":"integer"},"operationId":{"type":"string"},"pageId":{"type":"string"},"mode":{"enum":["preview","commit","cancel"]},"chunks":{"type":"array","items":{"type":"string"},"maxItems":64}
         }}}),
         json!({"name":"compare_frames","description":"Desigma: compare two PNG renders of frames in this project. Strict pixel counts, SSIM and anti-aliasing estimate.","inputSchema":{"type":"object","required":["projectId","referenceId","actualId"],"properties":{"projectId":{"type":"string"},"referenceId":{"type":"string"},"actualId":{"type":"string"}}}}),
@@ -100,7 +100,7 @@ pub fn import_source(
     imhotep_core::validate_document(serde_json::from_value(parsed).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())
 }
-fn invoke(name: &str, request: &Value) -> Result<Value, String> {
+pub(crate) fn invoke(name: &str, request: &Value) -> Result<Value, String> {
     let mut child = worker(name)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -232,5 +232,60 @@ pub fn draw(store: &SqliteStore, args: &Value) -> Result<Value, String> {
     preview(json!(nodes))?;
     ok_json(
         &json!({"preview":true,"layers":nodes.len(),"pending":parsed["pending"],"revision":revision}),
+    )
+}
+
+pub fn verify_react(
+    doc: &Document,
+    id: &str,
+    widths: &Value,
+    repair: bool,
+    include_code: bool,
+) -> Result<Value, String> {
+    let root = doc
+        .node(id)
+        .filter(|n| n.node_type == NodeType::Frame && n.visible && n.parent_id.is_none())
+        .ok_or("Escolha um quadro raiz visível")?;
+    let mut list = vec![root.width.ceil() as u64];
+    if !widths.is_null() {
+        let values = widths.as_array().ok_or("widths inválido")?;
+        if values.len() > 3 {
+            return Err("Use até três larguras adicionais".into());
+        }
+        for v in values {
+            let w = v
+                .as_u64()
+                .filter(|w| *w >= 240 && *w <= list[0])
+                .ok_or("Largura fora do quadro")?;
+            if !list.contains(&w) {
+                list.push(w)
+            }
+        }
+    }
+    let mut cases = vec![];
+    for w in list {
+        let adapted;
+        let d = if w == root.width.ceil() as u64 {
+            doc
+        } else {
+            adapted = imhotep_layout::responsive::viewport(doc, w as f64);
+            &adapted
+        };
+        let layout = imhotep_layout::compute_layout(d);
+        let r = layout.get(id).ok_or("Sem geometria")?;
+        if r.width > 4096. || r.height > 4096. || r.width * r.height > 5000000. {
+            return Err("Quadro grande demais para comparação".into());
+        }
+        let png = render_png(d, Some(id)).map_err(|e| e.to_string())?;
+        let dim = |i| u32::from_be_bytes(png[i..i + 4].try_into().unwrap());
+        cases.push(json!({"width":dim(16),"height":dim(20),"native":base64::engine::general_purpose::STANDARD.encode(png)}));
+    }
+    let code = export_code(doc, CodeFormat::React, Some(id)).map_err(|e| e.to_string())?;
+    if code.len() > 8_000_000 {
+        return Err("React acima de 8 MB".into());
+    }
+    invoke(
+        "visual-react",
+        &json!({"code":code,"cases":cases,"repair":repair,"includeCode":include_code}),
     )
 }

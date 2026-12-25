@@ -1972,7 +1972,7 @@ checksum = "6e44b0a4eaa4c82f441d50a963f2d5f05a787240aeee097597033e72accfd22f"
 
 [[package]]
 name = "imhotep-app"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "base64",
  "clap",
@@ -1989,7 +1989,7 @@ dependencies = [
 
 [[package]]
 name = "imhotep-canvas"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "base64",
  "cosmic-text",
@@ -2005,7 +2005,7 @@ dependencies = [
 
 [[package]]
 name = "imhotep-core"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "i_overlay",
  "kurbo 0.13.2",
@@ -2019,13 +2019,14 @@ dependencies = [
 
 [[package]]
 name = "imhotep-export"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "base64",
  "desigma-diff",
  "image",
  "imhotep-core",
  "imhotep-layout",
+ "kurbo 0.13.2",
  "resvg",
  "serde",
  "serde_json",
@@ -2035,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "imhotep-layout"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "imhotep-core",
  "taffy",
@@ -2043,11 +2044,12 @@ dependencies = [
 
 [[package]]
 name = "imhotep-mcp"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "base64",
  "imhotep-core",
  "imhotep-export",
+ "imhotep-layout",
  "imhotep-storage",
  "serde",
  "serde_json",
@@ -2056,7 +2058,7 @@ dependencies = [
 
 [[package]]
 name = "imhotep-storage"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "chrono",
  "imhotep-core",

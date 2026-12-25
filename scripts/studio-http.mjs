@@ -46,6 +46,7 @@ const permissions = (write) =>
     "get_active_canvas",
     "lint_design",
     "review_layout",
+    "verify_react",
     "get_revision_history",
     "agent_cursor",
     "search_pinterest",

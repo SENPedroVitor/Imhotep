@@ -138,6 +138,7 @@ enum Message {
     CompareFrames,
     Compared(String, i64, (String, String), String),
     ExportAsset(&'static str),
+    ReactChecked(String, i64, Result<serde_json::Value, String>),
     ImportFile(PathBuf),
     Imported(Result<String, String>),
     SwitchProject(String),
@@ -238,6 +239,7 @@ struct StudioApp {
     motion_time_ms: f64,
     proto_preview: Option<PrototypeSession>,
     device_width: u16,
+    react_report: Option<String>,
     comparison: Option<(String, i64, (String, String), String)>,
     status: String,
 }
@@ -361,6 +363,7 @@ impl StudioApp {
             proto_preview: None,
             device_width: 0,
             comparison: None,
+            react_report: None,
             status: "MCP pronto".into(),
         };
         app.sync_inspector();
@@ -1257,6 +1260,69 @@ impl StudioApp {
                     self.status = "Desigma · resultado no inspetor".into();
                     self.comparison = Some((project, rev, ids, result));
                 }
+            }
+            Message::ExportAsset("verified") => {
+                let Some(frame) = self
+                    .primary_selected()
+                    .filter(|n| n.parent_id.is_none() && n.node_type == NodeType::Frame)
+                else {
+                    self.react_report = Some("Selecione um quadro raiz.".into());
+                    return Task::none();
+                };
+                let id = frame.id.clone();
+                let project = self.project_id.clone();
+                let revision = self.revision;
+                let widths: Vec<_> = [390, 768]
+                    .into_iter()
+                    .filter(|n| (*n as f64) < frame.width)
+                    .collect();
+                let doc = Arc::clone(&self.document);
+                self.react_report = Some("Comparando React e PNG no Chromium…".into());
+                return Task::perform(
+                    async move {
+                        imhotep_mcp::verify_react(&doc, &id, &serde_json::json!(widths), true, true)
+                    },
+                    move |r| Message::ReactChecked(project.clone(), revision, r),
+                );
+            }
+            Message::ReactChecked(project, rev, result) => {
+                if project != self.project_id || self.revision != rev {
+                    self.react_report = Some("A revisão mudou. Repita a verificação.".into());
+                    return Task::none();
+                }
+                self.react_report = Some(
+                    result
+                        .and_then(|mut report| {
+                            let folder = self.data_dir.join("exports");
+                            fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                            let code = report["code"].take();
+                            fs::write(
+                                folder.join("Verified.tsx"),
+                                code.as_str().ok_or("TSX ausente")?,
+                            )
+                            .map_err(|e| e.to_string())?;
+                            fs::write(folder.join("Verified.json"), report.to_string())
+                                .map_err(|e| e.to_string())?;
+                            let mut summary = "exports/Verified.tsx".to_owned();
+                            for (i, r) in
+                                report["after"].as_array().into_iter().flatten().enumerate()
+                            {
+                                if r["sizeMismatch"] == true {
+                                    summary.push_str(&format!(
+                                        "\n{} px · tamanho incompatível",
+                                        r["width"]
+                                    ));
+                                    continue;
+                                }
+                                summary.push_str(&format!(
+                                    "\n{} px · {} → {} divergentes",
+                                    r["width"], report["before"][i]["changed"], r["changed"]
+                                ));
+                            }
+                            Ok(summary)
+                        })
+                        .unwrap_or_else(|e| e),
+                );
             }
             Message::ExportAsset(kind) => {
                 let out_dir = self.data_dir.join("exports");
@@ -3891,6 +3957,15 @@ impl StudioApp {
                     )
                     .push(rule::horizontal(1).style(subtle_rule_style(p)));
 
+                col = col.push(
+                    button(text("Verificar e exportar React").size(12))
+                        .padding([6, 10])
+                        .style(pill_button_style(p, true))
+                        .on_press(Message::ExportAsset("verified")),
+                );
+                if let Some(report) = &self.react_report {
+                    col = col.push(text(report).size(12));
+                }
                 for items in [
                     [("Vue", "vue"), ("Svelte", "svelte"), ("Tokens", "tokens")],
                     [

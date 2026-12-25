@@ -70,3 +70,4 @@ pub fn compare_frames(
 
     compare_png(&render(reference)?, &render(actual)?)
 }
+mod react;

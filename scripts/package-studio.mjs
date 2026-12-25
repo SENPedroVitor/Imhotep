@@ -70,7 +70,11 @@ if (!result.success)
 // Resolve OpenPencil's compiled "import" exports (its Bun source uses ?raw).
 // The ESM bundles still execute on the portable Bun runtime.
 const tools = await Bun.build({
-  entrypoints: ["scripts/import-design.ts", "scripts/harness.ts"],
+  entrypoints: [
+    "scripts/import-design.ts",
+    "scripts/harness.ts",
+    "scripts/sync-components.ts",
+  ],
   target: "node",
   format: "esm",
   outdir: join(dest, "engine", "scripts"),
@@ -86,3 +90,25 @@ await copyFile(
   "node_modules/@open-pencil/html-engine/wasm/html-engine.wasm",
   join(assets, "html-engine.wasm"),
 );
+for (const pkg of ["react", "react-dom", "scheduler"]) {
+  await syncTree(
+    "node_modules/" + pkg + "/LICENSE",
+    join(dest, "licenses", pkg + ".txt"),
+  );
+}
+const ui = await Bun.build({
+  entrypoints: ["scripts/react-boot.ts"],
+  target: "browser",
+  format: "iife",
+  outdir: join(dest, "engine", "scripts"),
+  minify: true,
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+if (!ui.success) throw Error(String(ui.logs));
+const qa = await Bun.build({
+  entrypoints: ["scripts/visual-react.ts"],
+  target: "bun",
+  external: ["playwright-core"],
+  outdir: join(dest, "engine", "scripts"),
+});
+if (!qa.success) throw Error(String(qa.logs));

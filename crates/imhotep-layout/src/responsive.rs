@@ -92,7 +92,7 @@ fn fit(doc: &mut Document, src: &Document, original: &Node, width: f64) {
         .map(|c| c.width)
         .sum::<f64>();
     for child in &children {
-        let w = match mode {
+        let mut w = match mode {
             LayoutMode::Vertical => inner,
             LayoutMode::Horizontal if row => remaining / children.len() as f64,
             LayoutMode::Horizontal if grow(child) => (remaining - fixed) / flex as f64,
@@ -102,14 +102,20 @@ fn fit(doc: &mut Document, src: &Document, original: &Node, width: f64) {
             LayoutMode::Horizontal => child.width.min(remaining),
             _ => child.width,
         };
-        if mode == LayoutMode::None
-            && child
-                .constraints
-                .as_ref()
-                .is_some_and(|v| v.horizontal == HorizontalConstraint::Center)
-        {
-            if let Some(n) = doc.node_mut(&child.id) {
-                n.x += (width - original.width) * 0.5;
+        if mode == LayoutMode::None {
+            let delta = width - original.width;
+            if let (Some(c), Some(n)) = (&child.constraints, doc.node_mut(&child.id)) {
+                match c.horizontal {
+                    HorizontalConstraint::Right => n.x += delta,
+                    HorizontalConstraint::Center => n.x += delta / 2.,
+                    HorizontalConstraint::Stretch => w += delta,
+                    HorizontalConstraint::Scale if original.width > 0. => {
+                        let ratio = width / original.width;
+                        n.x *= ratio;
+                        w *= ratio;
+                    }
+                    _ => {}
+                }
             }
         }
         fit(doc, src, child, w.max(1.));

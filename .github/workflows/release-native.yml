@@ -80,6 +80,9 @@ jobs:
           cp README.md dist/imhotep-linux-x64/
           bash scripts/verify-linux-abi.sh 2.35 dist/imhotep-linux-x64/imhotep dist/imhotep-linux-x64/engine/bun
           bun scripts/verify-portable.mjs dist/imhotep-linux-x64/imhotep
+          export IMHOTEP_BIN="$PWD/dist/imhotep-linux-x64/imhotep"
+          bun run verify:feedback
+          bun run verify:delivery
           dist/imhotep-linux-x64/imhotep --version
           dist/imhotep-linux-x64/engine/bun --version
           xvfb-run -a -s '-screen 0 1440x960x24' bun scripts/verify-window.mjs dist/imhotep-linux-x64/imhotep

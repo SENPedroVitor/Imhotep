@@ -25,7 +25,7 @@ pub fn bundle(doc: &Document) -> Result<Value, String> {
         }
     }
     let mut tracks = vec![];
-    for (node, anim, _) in imhotep_core::semantic::tracks(doc) {
+    for (node, anim, playback) in imhotep_core::semantic::tracks(doc) {
         if anim.duration <= 0. || anim.keyframes.is_empty() {
             continue;
         }
@@ -35,7 +35,7 @@ pub fn bundle(doc: &Document) -> Result<Value, String> {
         let frames: Vec<_> = (0..=steps)
             .map(|i| evaluate_animation(&a, a.duration * i as f64 / steps as f64))
             .collect();
-        tracks.push(json!({"id":node.id,"ms":a.duration,"loop":anim.loop_anim,"frames":frames}));
+        tracks.push(json!({"id":node.id,"ms":a.duration,"loop":anim.loop_anim,"delay":playback.delay,"repeat":playback.repeat,"trigger":playback.trigger,"frames":frames}));
     }
     let bounds: std::collections::BTreeMap<_, _> = imhotep_layout::compute_layout(doc)
         .into_iter()

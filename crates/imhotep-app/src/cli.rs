@@ -20,6 +20,9 @@ pub enum CliAction {
         file: PathBuf,
         #[arg(long)]
         apply: bool,
+        /// Para .tsx, escreva uma nova cópia com as variantes do canvas.
+        #[arg(long, conflicts_with = "apply")]
+        out: Option<PathBuf>,
     },
     /// Compara dois PNGs com Desigma (RGB, antialiasing e SSIM)
     Diff { reference: PathBuf, actual: PathBuf },
@@ -132,7 +135,8 @@ pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error:
             project_id,
             file,
             apply,
-        } => crate::sync::sync(&store, &project_id, &file, apply)?,
+            out,
+        } => crate::sync::sync(&store, &project_id, &file, apply, out.as_deref())?,
         CliAction::Semantic { file, width } => {
             let doc = load_imhotep(file)?;
             let doc = match width {

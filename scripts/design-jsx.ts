@@ -12,6 +12,9 @@ const supported = new Set([
   "fill",
   "radius",
   "layout",
+  "responsive",
+  "mobileGap",
+  "mobilePadding",
   "gap",
   "padding",
   "fontFamily",
@@ -92,6 +95,16 @@ export function project({
       if (!supported.has(k) || !["number", "string"].includes(typeof v))
         throw Error("Propriedade inválida: " + k);
     }
+    if (
+      p.responsive != null &&
+      !["stack", "fluid"].includes(String(p.responsive))
+    )
+      throw Error("responsive deve ser stack ou fluid");
+    for (const key of ["mobileGap", "mobilePadding"])
+      if (p[key] != null && (typeof p[key] !== "number" || Number(p[key]) < 0))
+        throw Error(key + " deve ser positivo");
+    const adaptive =
+      p.responsive != null || p.mobileGap != null || p.mobilePadding != null;
     const kind = tags.has(type) ? "frame" : type;
     const content =
       children.filter((v) => typeof v === "string").join("") ||
@@ -119,13 +132,30 @@ export function project({
       fontWeight: p.fontWeight,
       text: kind === "text" ? (content ?? "") : undefined,
       preset: kind === "avatar" ? (p.preset ?? "cloud") : undefined,
-      semantic: tags.has(type)
-        ? {
-            component: type[0].toUpperCase() + type.slice(1),
-            slots: type === "button" ? { children: content } : {},
-            props: type === "input" ? { placeholder: content } : {},
-          }
-        : undefined,
+      semantic:
+        tags.has(type) || adaptive
+          ? {
+              component: tags.has(type)
+                ? type[0].toUpperCase() + type.slice(1)
+                : undefined,
+              layout: adaptive
+                ? {
+                    responsive: true,
+                    mobile: {
+                      flexDirection:
+                        p.responsive === "stack" ? "column" : undefined,
+                      gap: p.mobileGap != null ? p.mobileGap + "px" : undefined,
+                      padding:
+                        p.mobilePadding != null
+                          ? p.mobilePadding + "px"
+                          : undefined,
+                    },
+                  }
+                : undefined,
+              slots: type === "button" ? { children: content } : {},
+              props: type === "input" ? { placeholder: content } : {},
+            }
+          : undefined,
     };
     if (kind === "avatar") node.height = node.width;
     nodes.push(node);

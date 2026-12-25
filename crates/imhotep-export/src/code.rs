@@ -199,7 +199,8 @@ pub fn export_code(
                 .map(|n| render_jsx(doc, n, tw, 2, &imhotep_layout::compute_layout(doc), true))
                 .unwrap_or_else(|| "  <div />".into());
             use base64::Engine;
-            let mut css = String::new();
+            let mut css =
+                String::from("input[data-ih-input]::placeholder{color:inherit;opacity:1}");
             let faces: [(&str, &[u8]); 3] = [
                 ("Inter", include_bytes!("../../../public/fonts/Inter.woff2")),
                 (
@@ -222,9 +223,7 @@ pub fn export_code(
             } else {
                 format!("<style>{{{}}}</style>", serde_json::to_string(&css)?)
             };
-            Ok(format!(
-                "// Exportado pelo Imhotep Studio (Rust)\nexport default function Design() {{\n  return (<>\n{fonts}\n{body}\n  </>);\n}}\n"
-            ))
+            crate::react::component(doc, root, &fonts, &body)
         }
         CodeFormat::Html => {
             let svg = render_svg(doc, root.map(|r| r.id.as_str()));
@@ -272,6 +271,12 @@ fn render_jsx(
             _ => "div",
         });
 
+    let tag = match tag {
+        "div" | "section" | "aside" | "main" | "nav" | "footer" | "header" | "article"
+        | "button" | "input" | "img" | "h1" | "h2" | "h3" | "p" | "span" | "label" | "a"
+        | "form" | "ul" | "li" | "table" | "tbody" | "thead" | "tr" | "th" | "td" => tag,
+        _ => "div",
+    };
     let class_attr = if tailwind {
         format!(r#" className="{}""#, node_tailwind_classes(doc, node))
     } else {
@@ -322,58 +327,36 @@ fn render_jsx(
     if node.node_type == NodeType::Text {
         let fs = doc.resolve_number(node, "fontSize").unwrap_or(16.);
         let (tx, ty) = imhotep_layout::responsive::cell_origin(node, h, fs);
-        style_entries.push(format!(r#"fontFamily: {}, fontSize: {fs}, fontWeight: {}, lineHeight: "{}px", whiteSpace: "pre-wrap", textRendering: "geometricPrecision", fontOpticalSizing: "none", paddingLeft: {tx}, paddingTop: {ty}"#,serde_json::to_string(node.font_family.as_deref().unwrap_or("Inter")).unwrap(),node.font_weight.unwrap_or(400),(fs*1.35).max(12.)));
+        style_entries.push(format!(r#"fontFamily: {}, fontSize: {fs}, fontWeight: {}, lineHeight: "{}px", whiteSpace: "pre", textAlign:"left", textRendering: "geometricPrecision", fontOpticalSizing: "none", paddingLeft: {tx}, paddingTop: {ty}"#,serde_json::to_string(node.font_family.as_deref().unwrap_or("Inter")).unwrap(),node.font_weight.unwrap_or(400),(fs*1.35).max(12.)));
     }
     let mut bg = "transparent".to_string();
     if !vector {
-        let stops = |stops: &[imhotep_core::GradientStop]| {
-            stops
-                .iter()
-                .map(|s| format!("{} {}%", s.color, s.offset * 100.))
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-        let mut color = None;
-        for paint in node.effective_fills(doc) {
-            let value = match paint {
-                Paint::Solid {
-                    color,
-                    visible: true,
-                    ..
-                } => color,
-                Paint::LinearGradient {
-                    angle,
-                    stops: ref list,
-                    visible: true,
-                    ..
-                } => format!("linear-gradient({}deg,{})", angle + 90., stops(list)),
-                Paint::RadialGradient {
-                    cx,
-                    cy,
-                    r,
-                    stops: ref list,
-                    visible: true,
-                    ..
-                } => format!(
-                    "radial-gradient(ellipse {}% {}% at {}% {}%,{})",
-                    r * 100.,
-                    r * 100.,
-                    cx * 100.,
-                    cy * 100.,
-                    stops(list)
-                ),
-                _ => continue,
-            };
-            color = Some(value);
-            break;
+        let mut gradient_text = false;
+        if let Some(paint) = node
+            .effective_fills(doc)
+            .iter()
+            .find(|p| crate::svg::is_paint_visible(p))
+        {
+            let mut defs = String::new();
+            let value = crate::svg::paint_to_svg_attr(paint, &mut defs, &mut 0, w, h);
+            if !defs.is_empty() {
+                use base64::Engine;
+                let svg = format!(
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" preserveAspectRatio="none"><defs>{defs}</defs><rect width="100%" height="100%" fill="{value}"/></svg>"#
+                );
+                let data = base64::engine::general_purpose::STANDARD.encode(svg);
+                bg = format!("url(data:image/svg+xml;base64,{data}) center / 100% 100% no-repeat");
+                gradient_text = node.node_type == NodeType::Text;
+            } else if node.node_type == NodeType::Text {
+                style_entries.push(format!("color: {}", serde_json::to_string(&value).unwrap()));
+            } else {
+                bg = value
+            }
+        } else if node.node_type == NodeType::Text {
+            style_entries.push("color: \"#181920\"".into())
         }
-        if node.node_type == NodeType::Text {
-            style_entries.push(format!(
-                "color: {}",
-                serde_json::to_string(&color.as_deref().unwrap_or("#181920")).unwrap()
-            ));
-        } else if let Some(c) = color {
-            bg = c;
+        if gradient_text {
+            style_entries.push(r#"color:"transparent",backgroundClip:"text""#.into())
         }
         let mut shadows = Vec::new();
         if let Some(c) = doc.resolve_color(node, "stroke").filter(|c| c != "none") {
@@ -405,6 +388,10 @@ fn render_jsx(
                     };
                     shadows.push(format!("{prefix}{x}px {y}px {blur}px {spread}px {color}"));
                 }
+                imhotep_core::Effect::LayerBlur {
+                    radius,
+                    visible: true,
+                } => style_entries.push(format!(r#"filter:"blur({}px)""#, radius / 2.)),
                 _ => {}
             }
         }
@@ -415,10 +402,10 @@ fn render_jsx(
             ));
         }
     }
-    style_entries.push(format!(
-        "background: {}",
-        serde_json::to_string(&bg).unwrap()
-    ));
+    style_entries.insert(
+        0,
+        format!("background: {}", serde_json::to_string(&bg).unwrap()),
+    );
     if node.node_type == NodeType::Ellipse {
         style_entries.push(r#"borderRadius: "50%""#.into());
     } else if let Some(rad) = doc.resolve_number(node, "radius") {
@@ -437,8 +424,36 @@ fn render_jsx(
         );
     }
     if tag == "input" {
+        let hint = doc
+            .children_of(&node.id)
+            .into_iter()
+            .find(|n| n.slot_name.as_deref() == Some("placeholder"));
+        let props = node.semantic.as_ref().map(|s| &s.props);
+        let get = |key: &str| props.and_then(|p| p.get(key)).and_then(|s| s.as_str());
+        let placeholder = get("placeholder")
+            .or_else(|| hint.and_then(|n| n.text.as_deref()))
+            .unwrap_or_default();
+        let label = get("aria-label").unwrap_or(placeholder);
+        let name = get("name").unwrap_or_default();
+        if let Some(n) = hint {
+            let font = serde_json::to_string(n.font_family.as_deref().unwrap_or("Inter")).unwrap();
+            let fs = doc.resolve_number(n, "fontSize").unwrap_or(16.);
+            let color = serde_json::to_string(
+                &doc.resolve_color(n, "fill")
+                    .unwrap_or_else(|| "#666666".into()),
+            )
+            .unwrap();
+            style_entries.push(format!("paddingLeft: {}, fontSize: {fs}, fontFamily: {font}, fontWeight: {}, color: {color}",n.x,n.font_weight.unwrap_or(400)));
+        }
+        let props = format!(
+            "placeholder={{{}}} aria-label={{{}}} name={{{}}}",
+            serde_json::to_string(placeholder).unwrap(),
+            serde_json::to_string(label).unwrap(),
+            serde_json::to_string(name).unwrap()
+        );
+        let style_attr = format!(" style={{{{ {} }}}}", style_entries.join(", "));
         return format!(
-            r#"{pad}<input data-node-id="{}"{class_attr}{style_attr} />"#,
+            r#"{pad}<input data-node-id="{}" data-ih-input="" {props}{class_attr}{style_attr} />"#,
             escape_xml(&node.id)
         );
     }
@@ -469,7 +484,7 @@ fn render_jsx(
             expr(value)
         };
         return format!(
-            r#"{pad}<{tag} data-node-id="{}"{class_attr}{style_attr}>{txt}</{tag}>"#,
+            r#"{pad}<{tag} data-node-id="{}" data-ih-text=""{class_attr}{style_attr}>{txt}</{tag}>"#,
             escape_xml(&node.id)
         );
     }
@@ -481,11 +496,22 @@ fn render_jsx(
         );
     }
 
-    let inner: Vec<String> = children
-        .into_iter()
-        .filter(|c| c.visible)
-        .map(|c| render_jsx(doc, c, tailwind, indent + 2, layout, false))
-        .collect();
+    let mut inner = Vec::new();
+    let mut mask = None;
+    for child in children.into_iter().filter(|c| c.visible) {
+        if child.is_mask {
+            mask = Some(child);
+            continue;
+        }
+        let content = render_jsx(doc, child, tailwind, indent + 2, layout, false);
+        if let Some(m) = mask {
+            if let Some(path) = crate::react::clip(m, node, layout) {
+                inner.push(format!(r#"<div data-mask="{}" style={{{{position:"absolute",inset:0,clipPath:"path('{path}')",pointerEvents:"none"}}}}><div style={{{{pointerEvents:"auto"}}}}>{content}</div></div>"#,escape_xml(&m.id)));
+                continue;
+            }
+        }
+        inner.push(content);
+    }
     format!(
         "{pad}<{tag} data-node-id=\"{}\"{class_attr}{style_attr}>\n{}\n{pad}</{tag}>",
         escape_xml(&node.id),
