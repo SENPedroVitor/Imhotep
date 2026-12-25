@@ -18,6 +18,9 @@ struct Args {
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
 
+    /// Arquivo a importar ao abrir o editor
+    #[arg(long,num_args=0..=1)]
+    open: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -54,6 +57,17 @@ fn resolve_data_dir(arg: Option<PathBuf>) -> PathBuf {
             .parent()
             .filter(|dir| dir.join("engine/scripts/native-browser.mjs").is_file())
         {
+            if dir.join("engine/installed").exists() {
+                if let Some(home) = std::env::var_os("XDG_DATA_HOME")
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share"))
+                    })
+                {
+                    return home.join("imhotep");
+                }
+            }
             return dir.join("data");
         }
     }
@@ -122,9 +136,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cli::run(&data_dir, action)?;
         }
         None => {
-            ui::run_studio(data_dir)?;
+            if data_dir.join("imhotep.sqlite").exists() {
+                if let Err(e) = backup_session(&data_dir) {
+                    eprintln!("Falha no backup de início: {e}");
+                }
+            }
+            ui::run_studio(data_dir, args.open)?;
         }
     }
 
+    Ok(())
+}
+
+// Keep three complete, integrity-checked snapshots, never copying a live WAL by hand.
+fn backup_session(data: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = data.join("recovery");
+    std::fs::create_dir_all(&dir)?;
+    let id = imhotep_core::new_id();
+    let tmp = dir.join(format!("{id}.partial"));
+    let store = imhotep_storage::SqliteStore::open(data)?;
+    if let Err(e) = store.backup_to(&tmp) {
+        let _ = std::fs::remove_file(tmp);
+        return Err(e.into());
+    }
+    std::fs::rename(tmp, dir.join(format!("startup-{id}.sqlite")))?;
+    let mut backups: Vec<_> = std::fs::read_dir(dir)?
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let n = name.to_string_lossy();
+            n.starts_with("startup-")
+                && n.len() == 51
+                && n.ends_with(".sqlite")
+                && n.bytes()
+                    .skip(8)
+                    .take(36)
+                    .all(|c| c.is_ascii_hexdigit() || c == b'-')
+        })
+        .collect();
+    backups.sort_by_key(|e| std::cmp::Reverse(e.metadata().and_then(|m| m.modified()).ok()));
+    for old in backups.into_iter().skip(3) {
+        std::fs::remove_file(old.path())?
+    }
     Ok(())
 }

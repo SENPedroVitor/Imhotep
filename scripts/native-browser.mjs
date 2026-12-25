@@ -28,16 +28,35 @@ for await (const line of input) {
   let msg;
   try {
     msg = JSON.parse(line);
-    if (msg.cmd === "capture") {
+    if (msg.cmd === "reference") {
+      if (!tab.page) throw Error("Abra uma página primeiro");
+      const page = tab.page;
+      const shot = await page.screenshot({
+        type: "jpeg",
+        quality: 65,
+        timeout: 4000,
+        mask: [page.locator("input,textarea,select,[contenteditable],iframe")],
+      });
+      if (shot.length > 740000) throw Error("Captura muito grande");
+      await send({
+        reference: "data:image/jpeg;base64," + shot.toString("base64"),
+        host: new URL(page.url()).hostname,
+      });
+      continue;
+    }
+    if (msg.cmd === "capture" || msg.cmd === "full") {
       // Read the rendered viewport only. Never serialize form values or scripts.
-      const html = await tab.page.evaluate(() => {
+      if (!tab.page) throw Error("Abra uma página primeiro");
+      const html = await tab.page.evaluate((full) => {
+        let imageBudget = 3000000;
+        const offset = full ? scrollY : 0;
         const output = document.createElement("section");
-        const append = (r, s, text) => {
+        const append = (r, s, text, img) => {
           if (
             r.right <= 0 ||
-            r.bottom <= 0 ||
+            r.bottom + offset <= 0 ||
             r.left >= innerWidth ||
-            r.top >= innerHeight ||
+            r.top + offset >= (full ? 32000 : innerHeight) ||
             !r.width ||
             !r.height
           )
@@ -48,7 +67,7 @@ for await (const line of input) {
           Object.assign(el.style, {
             position: "absolute",
             left: r.left + "px",
-            top: r.top + "px",
+            top: r.top + offset + "px",
             width: r.width + "px",
             height: r.height + "px",
           });
@@ -65,6 +84,24 @@ for await (const line of input) {
               backgroundColor: s.backgroundColor,
               borderRadius: s.borderRadius,
             });
+          if (img && img.complete && img.naturalWidth && imageBudget > 0) {
+            const canvas = document.createElement("canvas");
+            const factor = Math.min(1, 1024 / Math.max(r.width, r.height));
+            canvas.width = Math.max(1, r.width * factor);
+            canvas.height = Math.max(1, r.height * factor);
+            try {
+              canvas
+                .getContext("2d")
+                .drawImage(img, 0, 0, canvas.width, canvas.height);
+              const url = canvas.toDataURL("image/jpeg", 0.78);
+              if (url.length < Math.min(imageBudget, 1000000)) {
+                el.setAttribute("data-bitmap", url);
+                imageBudget -= url.length;
+              }
+            } catch {
+              /* Respect cross-origin canvas restrictions. */
+            }
+          }
           output.append(el);
         };
         const visit = (el) => {
@@ -80,6 +117,10 @@ for await (const line of input) {
             s.opacity === "0"
           )
             return;
+          if (el instanceof HTMLImageElement) {
+            append(el.getBoundingClientRect(), s, null, el);
+            return;
+          }
           if (s.backgroundColor !== "rgba(0, 0, 0, 0)")
             append(el.getBoundingClientRect(), s);
           for (const child of el.childNodes) {
@@ -102,7 +143,7 @@ for await (const line of input) {
           output.innerHTML +
           "</body>"
         );
-      });
+      }, msg.cmd === "full");
       await send({ html });
       continue;
     }

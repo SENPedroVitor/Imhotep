@@ -14,6 +14,43 @@ use vello::{Glyph, Scene};
 use crate::interaction::{selection_bounds, ResizeHandle, SmartGuide};
 use crate::{CanvasProps, StudioMode};
 
+fn bitmap(src: &str) -> Option<vello::peniko::ImageData> {
+    use base64::Engine;
+    use vello::peniko::{ImageAlphaType, ImageData, ImageFormat};
+    static CACHE: OnceLock<Mutex<HashMap<String, ImageData>>> = OnceLock::new();
+    let mut cache = CACHE.get_or_init(Default::default).lock().ok()?;
+    if let Some(data) = cache.get(src) {
+        return Some(data.clone());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(src.split_once(',')?.1)
+        .ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limit = image::Limits::default();
+    limit.max_image_width = Some(8192);
+    limit.max_image_height = Some(8192);
+    limit.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limit);
+    let rgba = reader.decode().ok()?.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    let data = ImageData {
+        format: ImageFormat::Rgba8,
+        alpha_type: ImageAlphaType::Alpha,
+        width,
+        height,
+        data: Blob::new(std::sync::Arc::new(rgba.into_raw())),
+    };
+    if cache.values().map(|v| v.data.len()).sum::<usize>() + data.data.len() > 64 * 1024 * 1024
+        || cache.len() >= 128
+    {
+        cache.clear()
+    }
+    cache.insert(src.to_owned(), data.clone());
+    Some(data)
+}
+
 fn selection_color(alpha: u8) -> Color {
     Color::from_rgba8(29, 108, 242, alpha)
 }
@@ -23,11 +60,15 @@ static FONT_CACHE: OnceLock<Mutex<HashMap<cosmic_text::fontdb::ID, FontData>>> =
 
 fn font_system() -> &'static Mutex<FontSystem> {
     FONT_SYSTEM.get_or_init(|| {
- let mut fs=FontSystem::new();
- for (_,font) in imhotep_core::fonts::FACES {fs.db_mut().load_font_data(font.to_vec());}
- for bytes in imhotep_core::fonts::BOLD {fs.db_mut().load_font_data(bytes.to_vec());}
- Mutex::new(fs)
-})
+        let mut fs = FontSystem::new();
+        for (_, font) in imhotep_core::fonts::FACES {
+            fs.db_mut().load_font_data(font.to_vec());
+        }
+        for bytes in imhotep_core::fonts::BOLD {
+            fs.db_mut().load_font_data(bytes.to_vec());
+        }
+        Mutex::new(fs)
+    })
 }
 
 fn font_cache() -> &'static Mutex<HashMap<cosmic_text::fontdb::ID, FontData>> {
@@ -162,17 +203,31 @@ pub fn build_vello_scene(
     }
 
     if let Some(preview) = &props.preview {
-        for root in preview.document.nodes.iter().filter(|n| {
-            n.parent_id.is_none() && n.page_id.as_ref() == Some(&props.active_page)
-        }) {
+        for root in preview
+            .document
+            .nodes
+            .iter()
+            .filter(|n| n.parent_id.is_none() && n.page_id.as_ref() == Some(&props.active_page))
+        {
             draw_node_recursive(
-                &mut scene, &preview.document, root, &preview.layout,
-                &HashMap::new(), props.agent_state, world_to_phys,
+                &mut scene,
+                &preview.document,
+                root,
+                &preview.layout,
+                &HashMap::new(),
+                props.agent_state,
+                world_to_phys,
             );
             let (sx, sy) = cam.world_to_screen(root.x, root.y);
             draw_simple_text(
-                &mut scene, "Kendrick · prévia JSX", 12., 700, "Inter", selection_color(255),
-                dpr * Affine::translate((sx, sy - 20.)), 220.,
+                &mut scene,
+                "Kendrick · prévia JSX",
+                12.,
+                700,
+                "Inter",
+                selection_color(255),
+                dpr * Affine::translate((sx, sy - 20.)),
+                220.,
             );
         }
     }
@@ -410,7 +465,9 @@ fn draw_node_recursive(
 
     let mut local_tf = world_to_phys * Affine::translate((rx, ry));
     if let Some(scale) = anim.and_then(|a| a.scale) {
-        local_tf = local_tf * Affine::translate((rw / 2., rh / 2.)) * Affine::scale(scale)
+        local_tf = local_tf
+            * Affine::translate((rw / 2., rh / 2.))
+            * Affine::scale(scale)
             * Affine::translate((-rw / 2., -rh / 2.));
     }
     if rot.abs() > 1e-4 {
@@ -457,6 +514,26 @@ fn draw_node_recursive(
 
     // Fills
     match node.node_type {
+        NodeType::Image => {
+            if let Some(data) = node.src.as_deref().and_then(bitmap) {
+                let scale = (rw / data.width as f64).max(rh / data.height as f64);
+                let tf = local_tf
+                    * Affine::translate((
+                        (rw - data.width as f64 * scale) / 2.,
+                        (rh - data.height as f64 * scale) / 2.,
+                    ))
+                    * Affine::scale(scale);
+                scene.push_layer(
+                    Fill::NonZero,
+                    Mix::Normal,
+                    1.,
+                    local_tf,
+                    &Rect::new(0., 0., rw, rh),
+                );
+                scene.draw_image(&data, tf);
+                scene.pop_layer();
+            }
+        }
         NodeType::Text => {
             let color_hex = anim
                 .and_then(|a| a.fill.clone())
@@ -541,7 +618,15 @@ fn draw_node_recursive(
                         continue;
                     }
                 }
-                draw_node_recursive(scene, doc, child, layout, anim_overrides, agent_state, world_to_phys);
+                draw_node_recursive(
+                    scene,
+                    doc,
+                    child,
+                    layout,
+                    anim_overrides,
+                    agent_state,
+                    world_to_phys,
+                );
             }
             if active_mask {
                 scene.pop_layer();
@@ -582,11 +667,17 @@ fn draw_simple_text(
         "Inter" | "Newsreader" => Family::Name(family_name),
         _ => Family::SansSerif,
     };
-    let weight=match family_name{
- "Inter"|"Newsreader"|"JetBrains Mono"|"monospace"=>if weight>=600{700}else{400},
- _=>weight,
- };
- let attrs = Attrs::new().family(family).weight(Weight(weight));
+    let weight = match family_name {
+        "Inter" | "Newsreader" | "JetBrains Mono" | "monospace" => {
+            if weight >= 600 {
+                700
+            } else {
+                400
+            }
+        }
+        _ => weight,
+    };
+    let attrs = Attrs::new().family(family).weight(Weight(weight));
     buffer.set_text(&mut fs, text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(&mut fs, false);
 

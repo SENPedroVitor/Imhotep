@@ -33,7 +33,7 @@ const web = Bun.serve({
   port: 0,
   fetch: () =>
     new Response(
-      '<body><input value="private"><script>document.body.append("Dinâmico")</script>',
+      '<body><input value="private"><script>document.body.append("Dinâmico")</script><div style="margin-top:1200px">Rodapé</div>',
       { headers: { "content-type": "text/html;charset=utf-8" } },
     ),
 });
@@ -42,6 +42,12 @@ try {
   assert(JSON.parse(await browser({ cmd: "go", url: web.url.href })).png);
   const { html } = JSON.parse(await browser({ cmd: "capture" }));
   assert(html.includes("Dinâmico") && !html.includes("private"));
+  assert(!html.includes("Rodapé"));
+  const full = await browser({ cmd: "full" });
+  assert(JSON.parse(full).html.includes("Rodapé"));
+  const board = JSON.parse(await browser({ cmd: "reference" }));
+  assert(board.reference.startsWith("data:image/jpeg;base64,"));
+  assert.equal(board.host, "127.0.0.1");
   const file = join(dir, "test.html");
   await writeFile(file, html);
   const project = JSON.parse(

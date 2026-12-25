@@ -12,6 +12,7 @@
     "verify:engines": "bun scripts/verify-engines.mjs",
     "verify:live": "bun scripts/verify-studio-live.mjs",
     "verify:active": "bun scripts/verify-active.mjs",
+    "verify:window": "bun scripts/verify-window.mjs",
     "verify:codex": "bun scripts/verify-codex.mjs",
     "verify:semantic": "bun scripts/semantic/contract.mjs && bun run semantic examples/fiscal/notas.imhotep examples/fiscal --write > artifacts-semantic.diff && bun run tsc -p examples/fiscal && bun build examples/fiscal/main.tsx --minify --production --outdir artifacts/fiscal && node scripts/semantic/verify.mjs",
     "start": "bun src/server/index.js",

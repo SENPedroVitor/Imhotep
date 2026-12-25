@@ -10,6 +10,13 @@ pub enum CodeFormat {
     Html,
     React,
     Tailwind,
+    Vue,
+    Svelte,
+    Flutter,
+    #[serde(rename = "react-native")]
+    ReactNative,
+    Tokens,
+    Prototype,
 }
 
 /// Returns clean CSS declarations for Dev Mode inspection of a single node.
@@ -161,16 +168,24 @@ pub fn node_react_snippet(doc: &Document, node: &Node, tailwind: bool) -> String
 }
 
 /// Exports the document/frame to HTML, React/TSX, or Tailwind/TSX.
-pub fn export_code(doc: &Document, format: CodeFormat, frame_id: Option<&str>) -> ExportResult<String> {
-    let root = frame_id
-        .and_then(|id| doc.node(id))
-        .or_else(|| {
-            doc.nodes
-                .iter()
-                .find(|n| n.node_type == NodeType::Frame && n.parent_id.is_none())
-        });
+pub fn export_code(
+    doc: &Document,
+    format: CodeFormat,
+    frame_id: Option<&str>,
+) -> ExportResult<String> {
+    let root = frame_id.and_then(|id| doc.node(id)).or_else(|| {
+        doc.nodes
+            .iter()
+            .find(|n| n.node_type == NodeType::Frame && n.parent_id.is_none())
+    });
 
     match format {
+        CodeFormat::Vue
+        | CodeFormat::Svelte
+        | CodeFormat::Flutter
+        | CodeFormat::ReactNative
+        | CodeFormat::Tokens
+        | CodeFormat::Prototype => crate::delivery::generate(doc, root, format),
         CodeFormat::React | CodeFormat::Tailwind => {
             let tw = format == CodeFormat::Tailwind;
             let body = root
@@ -230,7 +245,10 @@ fn render_jsx(doc: &Document, node: &Node, tailwind: bool, indent: usize) -> Str
     style_entries.push(format!("height: {}", node.height.round() as i64));
     if node.node_type == NodeType::Text {
         if let Some(family) = &node.font_family {
-            style_entries.push(format!("fontFamily: {}", serde_json::to_string(family).unwrap()));
+            style_entries.push(format!(
+                "fontFamily: {}",
+                serde_json::to_string(family).unwrap()
+            ));
         }
         if let Some(size) = doc.resolve_number(node, "fontSize") {
             style_entries.push(format!("fontSize: {size}"));
@@ -259,7 +277,10 @@ fn render_jsx(doc: &Document, node: &Node, tailwind: bool, indent: usize) -> Str
     let style_attr = format!(" style={{{{ {} }}}}", style_entries.join(", "));
 
     if tag == "input" {
-        return format!(r#"{pad}<input data-node-id="{}"{class_attr}{style_attr} />"#, escape_xml(&node.id));
+        return format!(
+            r#"{pad}<input data-node-id="{}"{class_attr}{style_attr} />"#,
+            escape_xml(&node.id)
+        );
     }
     if tag == "img" {
         let src = node.src.as_deref().unwrap_or("");

@@ -45,12 +45,16 @@ const permissions = (write) =>
     "collab_state",
     "get_active_canvas",
     "lint_design",
+    "review_layout",
     "get_revision_history",
     "agent_cursor",
     "search_pinterest",
     ...(write
       ? [
           "create_project",
+          "repair_text",
+          "edit_vector",
+          "copy_component",
           "create_avatar",
           "update_avatar",
           "import_avatar",

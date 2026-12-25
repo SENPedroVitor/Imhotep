@@ -48,7 +48,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y binutils libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev pkg-config
+          sudo apt-get install -y binutils rpm squashfs-tools xvfb xauth mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev pkg-config
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -80,6 +80,7 @@ jobs:
           bun scripts/verify-portable.mjs dist/imhotep-linux-x64/imhotep
           dist/imhotep-linux-x64/imhotep --version
           dist/imhotep-linux-x64/engine/bun --version
+          xvfb-run -a -s '-screen 0 1440x960x24' bun scripts/verify-window.mjs dist/imhotep-linux-x64/imhotep
           tar -czf ${{ matrix.artifact }} -C dist imhotep-linux-x64
 
       - name: Package Windows zip
@@ -93,11 +94,39 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Portable verification failed" }
           Compress-Archive -Path dist/imhotep-windows-x64 -DestinationPath ${{ matrix.artifact }}
 
+      - name: Linux installers
+        if: runner.os == 'Linux'
+        run: |
+          bash packaging/linux.sh dist/imhotep-linux-x64
+          dpkg-deb -I imhotep-linux-x64.deb
+          rpm -qpi imhotep-linux-x64.rpm
+
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:IMHOTEP_VERSION = (Get-Content Cargo.toml | Select-String '^version = "([0-9.]+)"').Matches[0].Groups[1].Value
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup --no-progress -y }
+          & $compiler packaging\Imhotep.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          $dir = Join-Path $env:RUNNER_TEMP 'ImhotepCheck'
+          $setup = Start-Process .\imhotep-windows-setup.exe -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installation failed" }
+          & "$dir\Imhotep.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "Installed executable failed" }
+
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+          path: |
+            ${{ matrix.artifact }}
+            imhotep-windows-setup.exe
+            imhotep-linux-x64.deb
+            imhotep-linux-x64.rpm
+            imhotep-linux-x64.AppImage
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release:'))
@@ -123,7 +152,7 @@ jobs:
           set -euo pipefail
           unzip -tq imhotep-windows-x64.zip
           gzip -t imhotep-linux-x64.tar.gz
-          sha256sum imhotep-windows-x64.zip imhotep-linux-x64.tar.gz > SHA256SUMS.txt
+          sha256sum imhotep-windows-x64.zip imhotep-windows-setup.exe imhotep-linux-x64.{tar.gz,deb,rpm,AppImage} > SHA256SUMS.txt
           version=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' ../Cargo.toml)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           TAG="v$version"
@@ -135,9 +164,9 @@ jobs:
             [[ "${GITHUB_REF#refs/tags/}" == "$TAG" ]]
           fi
           gh release create "$TAG" "${tag_args[@]}" --title "Imhotep Studio $TAG" \
-            --notes 'Windows x64 — Baixe imhotep-windows-x64.zip, extraia a pasta inteira e abra Imhotep.exe. Mantenha engine ao lado do executável. Não precisa instalar Visual Studio, Bun ou Rust.
+            --notes 'Windows x64 — Execute imhotep-windows-setup.exe ou baixe imhotep-windows-x64.zip, extraia a pasta inteira e abra Imhotep.exe. Mantenha engine ao lado do executável. Não precisa instalar Visual Studio, Bun ou Rust.
 
-          Linux x64 — Extraia imhotep-linux-x64.tar.gz e execute imhotep. Requer GLIBC 2.35 ou posterior.
+          Linux x64 — Use DEB, RPM, AppImage ou extraia imhotep-linux-x64.tar.gz e execute imhotep. Requer GLIBC 2.35 ou posterior.
 
           Antes de atualizar, feche o editor e faça backup da pasta data.' \
-            imhotep-windows-x64.zip imhotep-linux-x64.tar.gz SHA256SUMS.txt
+            imhotep-windows-x64.zip imhotep-windows-setup.exe imhotep-linux-x64.{tar.gz,deb,rpm,AppImage} SHA256SUMS.txt

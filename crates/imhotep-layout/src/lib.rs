@@ -30,22 +30,81 @@ impl ComputedRect {
     }
 }
 
+pub fn sizing(n: &Node, axis: &str) -> &'static str {
+    match n
+        .semantic
+        .as_ref()
+        .and_then(|s| s.layout.get(axis)?.as_str())
+    {
+        Some("hug") => "hug",
+        Some("fill") => "fill",
+        _ => "fixed",
+    }
+}
+fn measure(doc: &Document, node: &Node, values: &mut HashMap<String, (f64, f64)>) -> (f64, f64) {
+    let mut size = (node.width, node.height);
+    let children = doc.children_of(&node.id);
+    let gap = doc.resolve_number(node, "gap").unwrap_or_default();
+    let pad = doc.resolve_number(node, "padding").unwrap_or_default();
+    let count = children.len();
+    let mut sum = (0., 0.);
+    let mut max = (0_f64, 0_f64);
+    for c in children {
+        let (w, h) = measure(doc, c, values);
+        sum.0 += w;
+        sum.1 += h;
+        max.0 = max.0.max(w);
+        max.1 = max.1.max(h);
+    }
+    let gaps = count.saturating_sub(1) as f64 * gap;
+    let natural = match node.layout {
+        Some(LayoutMode::Horizontal) => (sum.0 + gaps, max.1),
+        Some(LayoutMode::Vertical) => (max.0, sum.1 + gaps),
+        Some(LayoutMode::Grid) => {
+            let cols = node.columns.unwrap_or(2).clamp(1, 24) as usize;
+            let rows = count.div_ceil(cols);
+            (
+                max.0 * cols as f64 + gap * (cols - 1) as f64,
+                max.1 * rows as f64 + gap * rows.saturating_sub(1) as f64,
+            )
+        }
+        _ => size,
+    };
+    if count > 0
+        && matches!(
+            node.layout,
+            Some(LayoutMode::Horizontal | LayoutMode::Vertical | LayoutMode::Grid)
+        )
+    {
+        if sizing(node, "widthMode") == "hug" {
+            size.0 = (natural.0 + pad * 2.).max(1.)
+        }
+        if sizing(node, "heightMode") == "hug" {
+            size.1 = (natural.1 + pad * 2.).max(1.)
+        }
+    }
+    values.insert(node.id.clone(), size);
+    size
+}
+
 /// Computes resolved world-space bounding rectangles for every node in `doc`
 /// using Taffy (Flexbox & CSS Grid) for Auto Layout frames and preserving free coordinates otherwise.
 pub fn compute_layout(doc: &Document) -> HashMap<String, ComputedRect> {
     let mut world = HashMap::with_capacity(doc.nodes.len());
     let roots: Vec<&Node> = doc.nodes.iter().filter(|n| n.parent_id.is_none()).collect();
 
+    let mut sizes = HashMap::new();
+    let hug = doc
+        .nodes
+        .iter()
+        .any(|n| sizing(n, "widthMode") == "hug" || sizing(n, "heightMode") == "hug");
     for root in roots {
-        layout_subtree(
-            doc,
-            root,
-            root.x,
-            root.y,
-            root.width,
-            root.height,
-            &mut world,
-        );
+        let (rw, rh) = if hug {
+            measure(doc, root, &mut sizes)
+        } else {
+            (root.width, root.height)
+        };
+        layout_subtree(doc, root, root.x, root.y, rw, rh, &sizes, &mut world);
     }
 
     world
@@ -58,6 +117,7 @@ fn layout_subtree(
     wy: f64,
     w: f64,
     h: f64,
+    sizes: &HashMap<String, (f64, f64)>,
     out: &mut HashMap<String, ComputedRect>,
 ) {
     out.insert(
@@ -87,8 +147,9 @@ fn layout_subtree(
                 child,
                 wx + child.x,
                 wy + child.y,
-                child.width,
-                child.height,
+                sizes.get(&child.id).map_or(child.width, |r| r.0),
+                sizes.get(&child.id).map_or(child.height, |r| r.1),
+                sizes,
                 out,
             );
         }
@@ -105,10 +166,32 @@ fn layout_subtree(
 
     let mut child_taffy_ids = Vec::with_capacity(children.len());
     for child in &children {
+        let (cw, ch) = sizes
+            .get(&child.id)
+            .copied()
+            .unwrap_or((child.width, child.height));
+        let fill_w = sizing(child, "widthMode") == "fill";
+        let fill_h = sizing(child, "heightMode") == "fill";
+        let grow =
+            mode == LayoutMode::Horizontal && fill_w || mode == LayoutMode::Vertical && fill_h;
         let style = Style {
+            flex_grow: if grow { 1. } else { 0. },
+            flex_basis: if grow {
+                Dimension::Length(0.)
+            } else {
+                Dimension::Auto
+            },
             size: Size {
-                width: Dimension::Length(child.width as f32),
-                height: Dimension::Length(child.height as f32),
+                width: if fill_w {
+                    Dimension::Auto
+                } else {
+                    Dimension::Length(cw as f32)
+                },
+                height: if fill_h {
+                    Dimension::Auto
+                } else {
+                    Dimension::Length(ch as f32)
+                },
             },
             flex_shrink: 0.0,
             ..Default::default()
@@ -178,7 +261,7 @@ fn layout_subtree(
                     let cy = wy + layout.location.y as f64;
                     let cw = (layout.size.width as f64).max(1.0);
                     let ch = (layout.size.height as f64).max(1.0);
-                    layout_subtree(doc, child, cx, cy, cw, ch, out);
+                    layout_subtree(doc, child, cx, cy, cw, ch, sizes, out);
                 }
             }
             return;
@@ -194,6 +277,7 @@ fn layout_subtree(
             wy + child.y,
             child.width,
             child.height,
+            sizes,
             out,
         );
     }
@@ -240,4 +324,34 @@ mod tests {
         assert!(c2.x > c1.x);
         assert!((c1.y - c2.y).abs() < 1.0);
     }
+}
+
+#[test]
+fn hug_and_fill_respect_siblings_and_padding() {
+    let mut doc = Document::blank("flow");
+    doc.nodes.clear();
+    let mut parent = Node::new_frame("row", 0., 0., 300., 140.);
+    parent.layout = Some(LayoutMode::Horizontal);
+    parent.padding = Some(10.);
+    parent.gap = Some(8.);
+    parent
+        .semantic
+        .get_or_insert_default()
+        .layout
+        .insert("heightMode".into(), "hug".into());
+    let mut a = Node::new_rect("left", 0., 0., 72., 30.);
+    a.parent_id = Some(parent.id.clone());
+    let mut b = Node::new_rect("right", 0., 0., 10., 22.);
+    b.parent_id = a.parent_id.clone();
+    for key in ["widthMode", "heightMode"] {
+        b.semantic
+            .get_or_insert_default()
+            .layout
+            .insert(key.into(), "fill".into());
+    }
+    doc.nodes = vec![parent, a, b];
+    let m = compute_layout(&doc);
+    assert_eq!(m[&doc.nodes[0].id].height, 50.);
+    assert_eq!(m[&doc.nodes[2].id].width, 200.);
+    assert_eq!(m[&doc.nodes[2].id].height, 30.);
 }

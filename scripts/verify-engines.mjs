@@ -26,6 +26,113 @@ function call(name, args, fail = false) {
   if (!fail) return JSON.parse(text);
 }
 try {
+  const p = call("create_project", { name: "Workbench" });
+  const work = {
+    projectId: p.id,
+    operationId: "layers",
+    author: "Teste",
+    baseRevision: p.revision,
+  };
+  const create = (id, type, extra) => ({
+    type: "create_node",
+    node: {
+      id,
+      type,
+      pageId: p.document.pages[0].id,
+      name: id,
+      x: 0,
+      y: 0,
+      width: 80,
+      height: 10,
+      ...extra,
+    },
+  });
+  const rec = call("apply_patch", {
+    ...work,
+    operations: [
+      create("panel", "frame", {
+        width: 420,
+        height: 400,
+        componentMain: true,
+      }),
+      create("body", "text", {
+        parentId: "panel",
+        text: "Teste",
+        fontSize: 18,
+      }),
+      create("box", "frame", { width: 390, height: 300, x: 520 }),
+      create("short", "text", { parentId: "box", text: "A\nB", fontSize: 16 }),
+      create("second", "text", {
+        parentId: "box",
+        text: "Texto",
+        fontSize: 16,
+      }),
+      create("curve", "path", {
+        parentId: "box",
+        y: 80,
+        pathData: "M0 0 C10 0 20 10 30 10",
+        pathWidth: 30,
+        pathHeight: 10,
+      }),
+    ],
+  });
+  for (const width of [390, 768, 1440]) {
+    const report = call("review_layout", { projectId: p.id, width });
+    assert(report.issues.some((i) => i.kind === "siblingOverlap"));
+    assert(report.issues.some((i) => i.kind === "possibleTextOverflow"));
+  }
+  const patchPreview = call("repair_text", { projectId: p.id });
+  assert.equal(patchPreview.operations.length, 2);
+  const fixed = call("repair_text", {
+    ...work,
+    baseRevision: rec.revision,
+    operationId: "fix",
+    apply: true,
+  });
+  assert.equal(fixed.revision, rec.revision + 1);
+  call("edit_vector", {
+    ...work,
+    nodeId: "curve",
+    operationId: "split",
+    baseRevision: fixed.revision,
+    index: 0,
+    t: 0.5,
+  });
+  assert.equal(
+    call("edit_vector", { projectId: p.id, nodeId: "curve" }).contours[0]
+      .anchors.length,
+    3,
+  );
+  const dest = call("create_project", { name: "Library" });
+  const copy = call("copy_component", {
+    ...work,
+    projectId: dest.id,
+    baseRevision: dest.revision,
+    sourceProjectId: p.id,
+    componentId: "panel",
+    operationId: "lib",
+  });
+  assert(
+    copy.document.nodes.some(
+      (n) => n.name === "body" && n.parentId === "lib-lib-0",
+    ),
+  );
+  for (const [format, marker] of Object.entries({
+    vue: "<template>",
+    svelte: "data:image/svg",
+    flutter: "SvgPicture",
+    "react-native": "SvgXml",
+    tokens: "{",
+    prototype: "data-node-id",
+  })) {
+    const output = execFileSync(
+      bin,
+      ["--data-dir", dir, "cli", "export", p.id, "--format", format],
+      { encoding: "utf8" },
+    );
+    assert(output.includes(marker));
+  }
+  console.log("Layout, revisão, reparo, Bézier, cópia e exportações OK");
   const nestedProject = call("create_project", { name: "Layouts" });
   const nested = call("create_screen", {
     projectId: nestedProject.id,

@@ -42,7 +42,7 @@ pub enum CliAction {
         #[arg(short, long)]
         out: PathBuf,
     },
-    /// Exporta código (html, react, tailwind)
+    /// Exporta código (html, react, tailwind, flutter, react-native, vue, svelte, tokens, prototype)
     Export {
         project_id: String,
         #[arg(long, default_value = "react")]
@@ -179,11 +179,7 @@ pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error:
             out,
         } => {
             let rec = store.get(&project_id)?;
-            let fmt = match format.to_lowercase().as_str() {
-                "html" => CodeFormat::Html,
-                "tailwind" => CodeFormat::Tailwind,
-                _ => CodeFormat::React,
-            };
+            let fmt = CodeFormat::parse(&format.to_lowercase()).ok_or("Formato inválido")?;
             let code = export_code(&rec.document, fmt, frame_id.as_deref())?;
             if let Some(path) = out {
                 fs::write(&path, code)?;

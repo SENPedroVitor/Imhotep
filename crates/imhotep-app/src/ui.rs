@@ -83,6 +83,9 @@ enum Message {
     DeleteSelected,
     BooleanOp(BooleanKind),
     AlignSelected(AlignAxis),
+    Distribute(bool),
+    RecoverLayer(i64, String),
+    RepairText,
     CreateComponent,
     NewVariant(String),
     ResetProperties(String),
@@ -119,6 +122,8 @@ enum Message {
     SubmitComment,
     // Prototype preview
     OpenProtoPreview,
+    SizePolicy(&'static str, &'static str),
+    Device(u16),
     CloseProtoPreview,
     ProtoTriggerClick(String),
     ProtoBack,
@@ -230,13 +235,22 @@ struct StudioApp {
     motion_playing: bool,
     motion_time_ms: f64,
     proto_preview: Option<PrototypeSession>,
+    device_width: u16,
     comparison: Option<(String, i64, (String, String), String)>,
     status: String,
 }
 
-pub fn run_studio(data_dir: PathBuf) -> iced::Result {
+pub fn run_studio(data_dir: PathBuf, open: Option<PathBuf>) -> iced::Result {
     iced::application(
-        move || StudioApp::new(data_dir.clone()),
+        move || {
+            let (app, start) = StudioApp::new(data_dir.clone());
+            let task = if let Some(file) = open.clone() {
+                Task::batch([start, Task::done(Message::ImportFile(file))])
+            } else {
+                start
+            };
+            (app, task)
+        },
         StudioApp::update,
         StudioApp::view,
     )
@@ -343,6 +357,7 @@ impl StudioApp {
             motion_playing: false,
             motion_time_ms: 0.0,
             proto_preview: None,
+            device_width: 0,
             comparison: None,
             status: "MCP pronto".into(),
         };
@@ -621,6 +636,111 @@ impl StudioApp {
                     self.selected.insert(new_nid);
                     self.sync_inspector();
                 }
+            }
+            Message::RepairText => {
+                let ops = imhotep_export::review::text_fixes(&self.document);
+                if ops.is_empty() {
+                    self.status = "Nenhuma altura de texto para corrigir".into()
+                } else {
+                    self.apply_ops(&ops, "Ajustar alturas de texto")
+                }
+            }
+            Message::RecoverLayer(rev, id) => {
+                let restore = || -> Result<Operation, String> {
+                    let store = SqliteStore::open(&self.data_dir).map_err(|e| e.to_string())?;
+                    let old = store
+                        .snapshot(&self.project_id, rev)
+                        .map_err(|e| e.to_string())?;
+                    let n = self
+                        .document
+                        .node(&id)
+                        .filter(|n| !n.locked)
+                        .ok_or("Selecione uma camada destravada")?;
+                    let historic = old
+                        .node(&id)
+                        .filter(|prev| prev.node_type == n.node_type)
+                        .ok_or("Camada ausente nessa revisão")?;
+                    let a = json!(n);
+                    let b = json!(historic);
+                    let mut changes = Map::new();
+                    for k in a
+                        .as_object()
+                        .unwrap()
+                        .keys()
+                        .chain(b.as_object().unwrap().keys())
+                    {
+                        if a[k] != b[k]
+                            && !matches!(
+                                k.as_str(),
+                                "type"
+                                    | "id"
+                                    | "pageId"
+                                    | "parentId"
+                                    | "componentId"
+                                    | "componentMain"
+                                    | "sourceId"
+                                    | "componentSetId"
+                                    | "instanceOverrides"
+                            )
+                        {
+                            changes.insert(k.clone(), b[k].clone());
+                        }
+                    }
+                    if changes.is_empty() {
+                        return Err("A camada já está nessa versão".into());
+                    }
+                    Ok(Operation::UpdateNode {
+                        id: id.clone(),
+                        changes,
+                    })
+                };
+                match restore() {
+                    Ok(op) => self.apply_ops(&[op], "Restaurar camada da revisão"),
+                    Err(e) => self.status = e,
+                }
+            }
+            Message::Distribute(horizontal) => {
+                let mut items: Vec<_> = self
+                    .document
+                    .nodes
+                    .iter()
+                    .filter(|n| self.selected.contains(&n.id))
+                    .collect();
+                if items.len() < 3 {
+                    return Task::none();
+                }
+                let first = items[0];
+                if items.iter().any(|n| {
+                    n.locked || n.parent_id != first.parent_id || n.page_id != first.page_id
+                }) || first
+                    .parent_id
+                    .as_ref()
+                    .and_then(|p| self.document.node(p))
+                    .is_some_and(|p| !matches!(p.layout, None | Some(LayoutMode::None)))
+                {
+                    self.status = "Selecione itens destravados de um mesmo quadro livre".into();
+                    return Task::none();
+                }
+                let pos = |n: &Node| if horizontal { n.x } else { n.y };
+                let size = |n: &Node| if horizontal { n.width } else { n.height };
+                items.sort_by(|a, b| pos(a).total_cmp(&pos(b)));
+                let last = *items.last().unwrap();
+                let gap = (pos(last) + size(last)
+                    - pos(items[0])
+                    - items.iter().map(|n| size(n)).sum::<f64>())
+                    / (items.len() - 1) as f64;
+                let mut x = pos(items[0]) + size(items[0]) + gap;
+                let mut ops = vec![];
+                for n in &items[1..items.len() - 1] {
+                    let mut changes = Map::new();
+                    changes.insert(if horizontal { "x" } else { "y" }.into(), json!(x));
+                    ops.push(Operation::UpdateNode {
+                        id: n.id.clone(),
+                        changes,
+                    });
+                    x += size(n) + gap;
+                }
+                self.apply_ops(&ops, "Distribuir camadas");
             }
             Message::AlignSelected(axis) => {
                 if self.selected.len() >= 2 {
@@ -991,8 +1111,19 @@ impl StudioApp {
                     );
                 }
             }
+            Message::SizePolicy(axis, mode) => {
+                if let Some(n) = self.primary_selected() {
+                    let mut sem = n.semantic.clone().unwrap_or_default();
+                    sem.layout.insert(axis.into(), json!(mode));
+                    self.update_selected_field("semantic", json!(sem));
+                }
+            }
+            Message::Device(w) => self.device_width = w,
             Message::OpenProtoPreview => {
-                let start = self.primary_selected().map(|n| n.id.as_str());
+                let start = self
+                    .primary_selected()
+                    .filter(|n| n.node_type == NodeType::Frame)
+                    .map(|n| n.id.as_str());
                 self.proto_preview = Some(PrototypeSession::start(&self.document, start));
             }
             Message::CloseProtoPreview => self.proto_preview = None,
@@ -1151,7 +1282,28 @@ impl StudioApp {
                             let p = out_dir.join("DesignTailwind.tsx");
                             fs::write(&p, s).map(|_| p).map_err(|e| e.to_string())
                         }),
-                    _ => Err("Formato desconhecido".into()),
+                    other => {
+                        if let Some(fmt) = CodeFormat::parse(other) {
+                            let name = match other {
+                                "prototype" => "Preview.html",
+                                "vue" => "Design.vue",
+                                "svelte" => "Design.svelte",
+                                "flutter" => "design.dart",
+                                "react-native" => "DesignNative.tsx",
+                                _ => "tokens.json",
+                            };
+                            let path = out_dir.join(name);
+                            export_code(&self.document, fmt, frame_id)
+                                .map_err(|e| e.to_string())
+                                .and_then(|data| {
+                                    fs::write(&path, data)
+                                        .map(|_| path)
+                                        .map_err(|e| e.to_string())
+                                })
+                        } else {
+                            Err("Formato desconhecido".into())
+                        }
+                    }
                 };
                 match res {
                     Ok(p) => self.status = format!("Exportado para {}", p.display()),
@@ -2198,7 +2350,34 @@ impl StudioApp {
     /// optional floating MCP Agent Activity card, and clean bottom canvas pill.
     fn view_canvas_stage<'a>(&'a self, p: Palette) -> Element<'a, Message> {
         if let Some(proto) = &self.proto_preview {
-            let active_id = proto.active_frame_id.as_deref().unwrap_or("");
+            let active_id = proto
+                .overlay_frame_id
+                .as_deref()
+                .or(proto.active_frame_id.as_deref())
+                .unwrap_or("");
+            let copy;
+            let preview = if self.device_width == 0 {
+                &*self.document
+            } else {
+                copy =
+                    imhotep_layout::responsive::viewport(&self.document, self.device_width as f64);
+                &copy
+            };
+            let svg = imhotep_export::svg::render_svg_body(preview, Some(active_id));
+            let mut devices = Row::new().spacing(4);
+            for (w, label) in [
+                (0, "Original"),
+                (390, "Celular"),
+                (768, "Tablet"),
+                (1440, "Desktop"),
+            ] {
+                devices = devices.push(
+                    button(text(label).size(12))
+                        .padding([5, 9])
+                        .style(pill_button_style(p, w == self.device_width))
+                        .on_press(Message::Device(w)),
+                );
+            }
             let active_name = self
                 .document
                 .node(active_id)
@@ -2207,6 +2386,16 @@ impl StudioApp {
             let mut interactables = Column::new().spacing(8);
             for inter in &self.document.interactions {
                 if let Some(src) = self.document.node(&inter.source_id) {
+                    let mut ancestor = Some(src);
+                    while let Some(n) = ancestor {
+                        if n.id == active_id {
+                            break;
+                        }
+                        ancestor = n.parent_id.as_ref().and_then(|k| self.document.node(k));
+                    }
+                    if ancestor.is_none() || inter.trigger != TriggerType::Click {
+                        continue;
+                    }
                     interactables = interactables.push(
                         button(
                             text(format!(
@@ -2248,10 +2437,15 @@ impl StudioApp {
                     .spacing(8)
                     .align_y(Alignment::Center),
                     rule::horizontal(1).style(hairline_rule_style(p)),
+                    devices,
+                    iced::widget::svg(iced::widget::svg::Handle::from_memory(svg.into_bytes()))
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .content_fit(iced::ContentFit::Contain),
                     text("Interações disponíveis")
                         .size(12)
                         .color(p.text_secondary),
-                    interactables,
+                    scrollable(interactables).height(96),
                 ]
                 .spacing(12)
                 .padding(24),
@@ -2594,6 +2788,16 @@ impl StudioApp {
             log_col = log_col.push(rule::horizontal(1).style(subtle_rule_style(p)));
             for rev in self.revisions.iter().take(8) {
                 log_col = log_col.push(self.bubble(rev));
+                if self.selected.len() == 1 && rev.revision < self.revision {
+                    log_col = log_col.push(
+                        button(text(format!("Restaurar seleção · v{}", rev.revision)).size(12))
+                            .style(pill_button_style(p, false))
+                            .on_press(Message::RecoverLayer(
+                                rev.revision,
+                                self.selected.iter().next().unwrap().clone(),
+                            )),
+                    );
+                }
             }
             let drawer = container(
                 container(scrollable(log_col).height(Length::Fixed(300.0)))
@@ -2716,6 +2920,15 @@ impl StudioApp {
     fn view_right_inspector<'a>(&'a self, p: Palette) -> Element<'a, Message> {
         let mut col = Column::new().spacing(12).padding([12, 12]);
 
+        if self.selected.len() >= 3 {
+            col = col.push(
+                row![
+                    button(text("Distribuir X").size(12)).on_press(Message::Distribute(true)),
+                    button(text("Distribuir Y").size(12)).on_press(Message::Distribute(false))
+                ]
+                .spacing(5),
+            );
+        }
         let field = |prefix: &'static str, val: &str, on_ch: fn(String) -> Message| {
             container(
                 row![
@@ -2921,6 +3134,55 @@ impl StudioApp {
                             );
                     }
 
+                    for (axis, label) in [("widthMode", "L"), ("heightMode", "A")] {
+                        let mut line = Row::new()
+                            .spacing(3)
+                            .align_y(Alignment::Center)
+                            .push(text(label).size(12));
+                        let in_flow = n
+                            .parent_id
+                            .as_ref()
+                            .and_then(|id| self.document.node(id))
+                            .is_some_and(|p| {
+                                matches!(
+                                    p.layout,
+                                    Some(
+                                        LayoutMode::Vertical
+                                            | LayoutMode::Horizontal
+                                            | LayoutMode::Grid
+                                    )
+                                )
+                            });
+                        for (mode, title) in
+                            [("fixed", "Fixo"), ("hug", "Ajustar"), ("fill", "Preencher")]
+                        {
+                            if mode == "hug"
+                                && !matches!(
+                                    n.layout,
+                                    Some(
+                                        LayoutMode::Vertical
+                                            | LayoutMode::Horizontal
+                                            | LayoutMode::Grid
+                                    )
+                                )
+                                || mode == "fill" && !in_flow
+                            {
+                                continue;
+                            }
+                            line = line.push(
+                                button(text(title).size(11.5))
+                                    .padding([4, 7])
+                                    .style(pill_button_style(
+                                        p,
+                                        imhotep_layout::sizing(n, axis) == mode,
+                                    ))
+                                    .on_press(Message::SizePolicy(axis, mode)),
+                            );
+                        }
+                        if in_flow || n.node_type == NodeType::Frame {
+                            col = col.push(line)
+                        }
+                    }
                     // Flex / Auto Layout (Paper style)
                     if n.node_type == NodeType::Frame {
                         let cur = n.layout.unwrap_or(LayoutMode::None);
@@ -3532,6 +3794,25 @@ impl StudioApp {
                     )
                     .push(rule::horizontal(1).style(subtle_rule_style(p)));
 
+                for items in [
+                    [("Vue", "vue"), ("Svelte", "svelte"), ("Tokens", "tokens")],
+                    [
+                        ("Flutter", "flutter"),
+                        ("RN", "react-native"),
+                        ("Protótipo", "prototype"),
+                    ],
+                ] {
+                    let mut row = Row::new().spacing(4);
+                    for (label, key) in items {
+                        row = row.push(
+                            button(text(label).size(11.5))
+                                .padding([4, 8])
+                                .style(pill_button_style(p, false))
+                                .on_press(Message::ExportAsset(key)),
+                        )
+                    }
+                    col = col.push(row)
+                }
                 if let Some(n) = self.primary_selected() {
                     col = col
                         .push(text("CSS").size(11.5).color(p.text_primary))
@@ -3570,6 +3851,13 @@ impl StudioApp {
                 }
 
                 let lint = lint_design(&self.document);
+                let fixes = imhotep_export::review::text_fixes(&self.document);
+                if !fixes.is_empty() {
+                    col = col.push(
+                        button(text(format!("Ajustar {} alturas de texto", fixes.len())).size(12))
+                            .on_press(Message::RepairText),
+                    )
+                }
                 col = col
                     .push(rule::horizontal(1).style(subtle_rule_style(p)))
                     .push(

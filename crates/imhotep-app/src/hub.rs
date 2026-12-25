@@ -113,6 +113,57 @@ fn browser_loop(data: PathBuf, rx: mpsc::Receiver<Value>, tx: mpsc::Sender<Value
             }
             json!({"id":msg["id"],"error":e})
         });
+        let reply = if let Some(src) = reply["reference"].as_str() {
+            let save = || -> Result<Value, String> {
+                let store = SqliteStore::open(&data).map_err(|e| e.to_string())?;
+                let project = msg["project"].as_str().ok_or("Projeto ausente")?;
+                let rec = store.get(project).map_err(|e| e.to_string())?;
+                let page = msg["page"].as_str().ok_or("Página ausente")?;
+                let x = rec
+                    .document
+                    .nodes
+                    .iter()
+                    .filter(|n| n.parent_id.is_none())
+                    .map(|n| n.x + n.width + 64.)
+                    .fold(0., f64::max);
+                let mut frame = Node::new_frame("Referência web", x, 0., 560., 376.);
+                frame.page_id = Some(page.into());
+                frame.fill = Some("#FFFFFF".into());
+                let mut img = Node::new_rect("Captura", 0., 0., 560., 320.);
+                img.node_type = NodeType::Image;
+                img.src = Some(src.to_owned());
+                let host = reply["host"].as_str().unwrap_or("Web");
+                let mut label = Node::new_text("Origem", 16., 336., 520., 28., host);
+                for child in [&mut img, &mut label] {
+                    child.parent_id = Some(frame.id.clone());
+                    child.page_id = frame.page_id.clone();
+                }
+                let result = store
+                    .mutate(
+                        project,
+                        &imhotep_storage::MutateRequest {
+                            base_revision: msg["revision"].as_i64().ok_or("Revisão ausente")?,
+                            operation_id: new_id(),
+                            author: "Referências".into(),
+                            operations: Some(
+                                vec![frame, img, label]
+                                    .into_iter()
+                                    .map(|node| Operation::CreateNode { node })
+                                    .collect(),
+                            ),
+                            restore_revision: None,
+                            spec: None,
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+                Ok(
+                    json!({"title":format!("Referência salva em {} · revisão {}",rec.name,result.revision)}),
+                )
+            };
+            save().unwrap_or_else(|e| json!({"error":e}))
+        } else {
+            reply
+        };
         let reply = if let Some(html) = reply["html"].as_str() {
             let import = || -> Result<String, String> {
                 let doc = imhotep_mcp::import_source(html.as_bytes(), "html", 1120, 640)?;
@@ -610,6 +661,9 @@ impl StudioApp {
                 }
                 let mut msg = json!({"cmd":cmd,"url":h.address,"x":h.pos.x*1120./h.size.width.max(1.),"y":h.pos.y*640./h.size.height.max(1.)});
                 match cmd {
+                    "reference" => {
+                        msg = json!({"cmd":cmd,"project":self.project_id,"page":self.active_page,"revision":self.revision})
+                    }
                     "pins" => {
                         if h.address.trim().is_empty() {
                             h.note = "Digite um termo de busca".into();
@@ -694,6 +748,8 @@ impl StudioApp {
                         pill("Descer", Web("down"), p, false),
                         pill("Atualizar", Web("reload"), p, false),
                         pill("Criar canvas", Web("capture"), p, true),
+                        pill("Página inteira", Web("full"), p, false),
+                        pill("Salvar referência", Web("reference"), p, false),
                         text_input("Texto para o campo selecionado", &h.input)
                             .on_input(|s| Message::Hub(Type(s)))
                             .on_submit(Message::Hub(Web("type"))),

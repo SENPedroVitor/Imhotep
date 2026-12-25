@@ -101,12 +101,14 @@ export async function htmlDocument(html: string, width = 1280, height = 900) {
       s = item.style ?? {};
     if (w <= 0 || h <= 0) continue;
     const id = "dom-" + i;
+    const bitmap = item.attrs?.["data-bitmap"];
     const name = (item.attrs?.id || item.tag).slice(0, 120);
     nodes.push({
       id,
       parentId: parent.id,
       pageId: "page-1",
-      type: "frame",
+      type: bitmap?.startsWith("data:image/jpeg;base64,") ? "image" : "frame",
+      src: bitmap?.startsWith("data:image/jpeg;base64,") ? bitmap : undefined,
       name,
       x: x - parent.x,
       y: y - parent.y,

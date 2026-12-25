@@ -1,0 +1,68 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Imhotep • Protótipo</title>
+<style>body{margin:0;background:#171715;color:white;font:14px system-ui}header{display:flex;gap:10px;padding:14px;align-items:center}button,select{border:0;border-radius:16px;padding:8px 16px}main{margin:auto;max-width:100%;position:relative}svg{max-width:100%;height:auto;display:block;margin:auto}aside{position:absolute;inset:0;background:#0005;display:grid;place-items:center}aside:empty{display:none}[role=button]{cursor:pointer} [role=button]:focus{outline:2px solid dodgerblue}</style>
+<header><button id="back">Voltar</button><select aria-label="Largura" id="device"><option value="100%">Original</option><option value="390px">Celular</option><option value="768px">Tablet</option><option value="1440px">Desktop</option></select><span id="title"></span></header>
+<main><section></section><aside></aside></main>
+<script>
+const data=__IMHOTEP_DATA__,frames=new Map(data.frames),names=new Map(data.names),historyStack=[]
+const el=s=>document.querySelector(s),stage=el('section'),overlay=el('aside')
+let current=data.start||frames.keys().next().value
+const reduced=matchMedia('(prefers-reduced-motion:reduce)')
+function mount(target,id){
+ const src=frames.get(id)
+ if(!src)return
+ const parsed=new DOMParser().parseFromString(src,"image/svg+xml")
+ const svg=parsed.documentElement
+ if(svg.localName!=="svg")return
+ svg.querySelectorAll('script,foreignObject,style,a,animate,set').forEach(n=>n.remove())
+ for(const n of [svg,...svg.querySelectorAll('*')])for(const a of [...n.attributes]){
+ if(/^on/i.test(a.name)||(a.localName==="href"&&!/^data:image\/(png|jpeg|webp);base64,/i.test(a.value)))n.removeAttribute(a.name)
+ }
+ target.replaceChildren(document.importNode(svg,true))
+ for(const node of target.querySelectorAll('[data-node-id]')){
+ const id=node.dataset.nodeId
+ const links=data.links.filter(i=>i.sourceId===id&&!i.condition)
+ for(const i of links){
+ const run=e=>{e.stopPropagation();go(i)}
+ if(i.trigger==="click"){node.setAttribute('tabindex',0);node.setAttribute('aria-label',names.get(id));node.setAttribute('role','button');node.onclick=run;node.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')run(e)}}
+ if(i.trigger==="hover")node.onmouseenter=run
+ }
+ }
+}
+function boxes(){
+ const map=new Map()
+ for(const n of stage.querySelectorAll('[data-node-id]')){
+ const name=names.get(n.dataset.nodeId)
+ map.set(name,map.has(name)?null:[n,n.getBoundingClientRect()])
+ }
+ return map
+}
+function show(id,transition){
+ const old=boxes()
+ current=id;overlay.replaceChildren();mount(stage,id);el('#title').textContent=names.get(id)||""
+ if(reduced.matches||!transition||transition==="instant")return
+ if(transition==="smartAnimate"){
+ for(const [name,pair] of boxes()){
+ const before=old.get(name)
+ if(!before||!pair)continue
+ const [node,b]=pair,a=before[1]
+ if(!b.width||!b.height||node.querySelector('[data-node-id]'))continue
+ node.style.transformOrigin="0 0"
+ node.animate([{translate:(a.x-b.x)+"px "+(a.y-b.y)+"px",scale:(a.width/b.width)+" "+(a.height/b.height)},{translate:"0 0",scale:"1 1"}],{duration:280,easing:"ease-out"})
+ }
+ }else{
+ const shift={slideLeft:'100% 0',slideRight:'-100% 0',slideUp:'0 100%',slideDown:'0 -100%'}
+ stage.animate([{opacity:0,translate:shift[transition]||'0 0'},{opacity:1,translate:'0 0'}],250)
+ }
+}
+function back(){if(overlay.firstChild)overlay.replaceChildren();else if(historyStack.length)show(historyStack.pop())}
+function go(i){
+ if(i.action==="back")return back()
+ if(i.action==="closeOverlay")return overlay.replaceChildren()
+ if(!frames.has(i.targetId))return
+ if(i.action==="overlay")return mount(overlay,i.targetId)
+ if(i.action==="navigate"){historyStack.push(current);show(i.targetId,i.transition)}
+}
+el('#back').onclick=back
+el('#device').onchange=e=>el('main').style.width=e.target.value
+show(current)
+</script></html>
