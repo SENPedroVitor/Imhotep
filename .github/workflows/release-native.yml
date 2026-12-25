@@ -4,7 +4,14 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - main
+    paths:
+      - Cargo.toml
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -12,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             bin: imhotep
             artifact: imhotep-linux-x64.tar.gz
@@ -27,11 +34,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            [[ "${GITHUB_REF#refs/tags/}" == "v$version" ]] || { echo "Tag não corresponde à versão do Cargo"; exit 1; }
+          fi
+
       - name: Install Linux graphics dev dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev pkg-config
+          sudo apt-get install -y binutils libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev pkg-config
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -42,10 +59,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run Rust workspace tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build native release binary
-        run: cargo build --release --bin imhotep --target ${{ matrix.target }}
+        run: cargo build --locked --release --bin imhotep --target ${{ matrix.target }}
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -59,7 +76,10 @@ jobs:
           mkdir -p dist/imhotep-linux-x64
           bun scripts/package-studio.mjs target/${{ matrix.target }}/release/imhotep dist/imhotep-linux-x64
           cp README.md dist/imhotep-linux-x64/
+          bash scripts/verify-linux-abi.sh 2.35 dist/imhotep-linux-x64/imhotep dist/imhotep-linux-x64/engine/bun
           bun scripts/verify-portable.mjs dist/imhotep-linux-x64/imhotep
+          dist/imhotep-linux-x64/imhotep --version
+          dist/imhotep-linux-x64/engine/bun --version
           tar -czf ${{ matrix.artifact }} -C dist imhotep-linux-x64
 
       - name: Package Windows zip
@@ -80,12 +100,15 @@ jobs:
           path: ${{ matrix.artifact }}
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release:'))
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
@@ -95,16 +118,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           unzip -tq imhotep-windows-x64.zip
           gzip -t imhotep-linux-x64.tar.gz
           sha256sum imhotep-windows-x64.zip imhotep-linux-x64.tar.gz > SHA256SUMS.txt
-          gh release create "$TAG" --verify-tag --title "Imhotep Studio $TAG" \
+          version=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' ../Cargo.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          TAG="v$version"
+          tag_args=(--verify-tag)
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            # Cria a tag somente após todos os testes passarem. A API rejeita tags existentes.
+            gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT" --silent
+          else
+            [[ "${GITHUB_REF#refs/tags/}" == "$TAG" ]]
+          fi
+          gh release create "$TAG" "${tag_args[@]}" --title "Imhotep Studio $TAG" \
             --notes 'Windows x64 — Baixe imhotep-windows-x64.zip, extraia a pasta inteira e abra Imhotep.exe. Mantenha engine ao lado do executável. Não precisa instalar Visual Studio, Bun ou Rust.
 
-          Linux x64 — Extraia imhotep-linux-x64.tar.gz e execute imhotep.
+          Linux x64 — Extraia imhotep-linux-x64.tar.gz e execute imhotep. Requer GLIBC 2.35 ou posterior.
 
           Antes de atualizar, feche o editor e faça backup da pasta data.' \
             imhotep-windows-x64.zip imhotep-linux-x64.tar.gz SHA256SUMS.txt

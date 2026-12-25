@@ -2,7 +2,7 @@
 
 [**Baixar para Windows x64 (ZIP)**](https://github.com/SENPedroVitor/Imhotep/releases/latest/download/imhotep-windows-x64.zip) · [**Baixar para Linux x64 (tar.gz)**](https://github.com/SENPedroVitor/Imhotep/releases/latest/download/imhotep-linux-x64.tar.gz) · [Versões e SHA-256](https://github.com/SENPedroVitor/Imhotep/releases/latest)
 
-Extraia o pacote inteiro. No Windows, abra **Imhotep.exe** e mantenha a pasta **engine** ao lado dele. O pacote já inclui o Bun. Antes de atualizar, feche o aplicativo e faça backup da pasta **data**.
+Extraia o pacote inteiro. No Windows, abra **Imhotep.exe** e mantenha a pasta **engine** ao lado dele. O pacote já inclui o Bun. No Linux x64, a release v0.8.1 em diante é compilada no Ubuntu 22.04 (GLIBC 2.35); versões de GLIBC anteriores não são suportadas. Antes de atualizar, feche o aplicativo e faça backup da pasta **data**.
 
 ## Desenhe pelo seu agente
 
@@ -35,7 +35,7 @@ Para comparar duas imagens, execute `imhotep cli diff referencia.png atual.png`.
 
 O núcleo é headless: documento validado em SQLite, revisão com concorrência otimista, operações transacionais e idempotentes com autoria, renderização SVG/PNG sem navegador e exportação para HTML, React/TSX e Tailwind/TSX.
 
-## Aplicativo nativo 100% Rust — `iced` + `Vello` (v0.8.0)
+## Aplicativo nativo 100% Rust — `iced` + `Vello` (v0.8.1)
 
 O **Imhotep Studio** vive no workspace Cargo na raiz (`crates/`). O editor nativo roda sem Bun. O navegador, a ponte HTTP e a leitura de Design JSX usam o runtime incluído nos pacotes de Windows e Linux.
 
