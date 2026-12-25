@@ -1,5 +1,9 @@
 # Imhotep
 
+[**Baixar para Windows x64 (ZIP)**](https://github.com/SENPedroVitor/Imhotep/releases/latest/download/imhotep-windows-x64.zip) · [**Baixar para Linux x64 (tar.gz)**](https://github.com/SENPedroVitor/Imhotep/releases/latest/download/imhotep-linux-x64.tar.gz) · [Versões e SHA-256](https://github.com/SENPedroVitor/Imhotep/releases/latest)
+
+Extraia o pacote inteiro. No Windows, abra **Imhotep.exe** e mantenha a pasta **engine** ao lado dele. O pacote já inclui o Bun. Antes de atualizar, feche o aplicativo e faça backup da pasta **data**.
+
 ## Desenhe pelo seu agente
 
 Abra o canvas e rode `.\Imhotep.exe codex` no Windows ou `./imhotep codex` no Linux. Peça ao agente para usar `get_active_canvas`, `draw_on_canvas` e `render_frame`. O editor seleciona o quadro criado e confirma a revisão. Veja [Codex, SDK e conexão entre máquinas](PONTE.md#agente-externo-no-canvas-aberto) e [OAuth para ChatGPT](PONTE.md#conexão-oauth-para-chatgpt).
