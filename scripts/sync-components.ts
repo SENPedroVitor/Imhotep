@@ -44,6 +44,8 @@ tree.iterate({
       const v = attrs.get("variant")!.getChild("JSXAttributeValue")!;
       if (!inst.variant || /[<>&"'\r\n]/.test(inst.variant))
         throw Error("Nome de variante incompatível");
+      if (value !== inst.variant)
+        changes.push({ id: inst.id, name, from: value, to: inst.variant });
       replacements.push({
         start: v.from + 1,
         end: v.to - 1,

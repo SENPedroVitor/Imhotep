@@ -14,6 +14,28 @@ use imhotep_storage::{
 
 #[derive(Subcommand)]
 pub enum CliAction {
+    Design {
+        project_id: String,
+        #[arg(long)]
+        preferences: Option<String>,
+    },
+    InstallExtension {
+        file: PathBuf,
+    },
+    Extensions,
+    Recover {
+        project_id: String,
+        backup: PathBuf,
+    },
+    Doctor,
+    /// Inventário estático JSX, TSX e CSS. --apply importa cores e medidas CSS.
+    Index {
+        project_id: String,
+        directory: PathBuf,
+        #[arg(long)]
+        apply: bool,
+    },
+
     /// Exporta um módulo .ts novo ou aplica propriedades de um módulo exportado.
     Sync {
         project_id: String,
@@ -23,9 +45,16 @@ pub enum CliAction {
         /// Para .tsx, escreva uma nova cópia com as variantes do canvas.
         #[arg(long, conflicts_with = "apply")]
         out: Option<PathBuf>,
+        #[arg(long,conflicts_with_all=["apply","out"])]
+        diff: bool,
+        #[arg(long,conflicts_with_all=["apply","out","diff"])]
+        write: bool,
     },
     /// Compara dois PNGs com Desigma (RGB, antialiasing e SSIM)
-    Diff { reference: PathBuf, actual: PathBuf },
+    Diff {
+        reference: PathBuf,
+        actual: PathBuf,
+    },
     /// Exporta contrato React, avatares e amostras de motion do Rust
     Semantic {
         file: PathBuf,
@@ -35,11 +64,17 @@ pub enum CliAction {
     /// Lista projetos no banco SQLite
     Projects,
     /// Cria um novo projeto
-    Create { name: String },
+    Create {
+        name: String,
+    },
     /// Descreve um projeto em JSON compacto
-    Describe { project_id: String },
+    Describe {
+        project_id: String,
+    },
     /// Roda lint de acessibilidade WCAG e layout
-    Lint { project_id: String },
+    Lint {
+        project_id: String,
+    },
     /// Renderiza frame ou documento para PNG ou SVG
     Render {
         project_id: String,
@@ -83,9 +118,14 @@ pub enum CliAction {
         name: Option<String>,
     },
     /// Salva um projeto como arquivo portátil .imhotep
-    Save { project_id: String, out: PathBuf },
+    Save {
+        project_id: String,
+        out: PathBuf,
+    },
     /// Faz backup online verificado do SQLite
-    Backup { dest: PathBuf },
+    Backup {
+        dest: PathBuf,
+    },
     /// Cria, importa, exporta ou renderiza mascotes open-bot-avatar
     Avatar {
         #[command(subcommand)]
@@ -131,12 +171,45 @@ pub enum AvatarAction {
 pub fn run(data_dir: &Path, action: CliAction) -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteStore::open(data_dir)?;
     match action {
+        CliAction::Index {
+            project_id,
+            directory,
+            apply,
+        } => crate::sync::index(&store, &project_id, &directory, apply)?,
+        CliAction::Doctor => println!("{}", doctor(&store)),
+        CliAction::Design {
+            project_id,
+            preferences,
+        } => println!(
+            "{}",
+            imhotep_mcp::studio::design(&store, &project_id, preferences.as_deref())?
+        ),
+        CliAction::Extensions => println!(
+            "{}",
+            serde_json::json!(imhotep_mcp::studio::plugins(&store))
+        ),
+        CliAction::InstallExtension { file } => {
+            println!("{}", imhotep_mcp::studio::install(&store, &file)?)
+        }
+        CliAction::Recover { project_id, backup } => {
+            println!("{}", store.recover_copy(&backup, &project_id)?.id)
+        }
         CliAction::Sync {
             project_id,
             file,
             apply,
             out,
-        } => crate::sync::sync(&store, &project_id, &file, apply, out.as_deref())?,
+            diff,
+            write,
+        } => crate::sync::sync(
+            &store,
+            &project_id,
+            &file,
+            apply,
+            out.as_deref(),
+            diff,
+            write,
+        )?,
         CliAction::Semantic { file, width } => {
             let doc = load_imhotep(file)?;
             let doc = match width {
@@ -372,4 +445,15 @@ pub fn import_file(
     }
     let rec = store.create(&stem, Some(doc))?;
     Ok(rec)
+}
+
+pub fn doctor(store: &SqliteStore) -> String {
+    let engine = std::env::current_exe()
+        .unwrap_or_default()
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("engine");
+    let runtime = engine.join(if cfg!(windows) { "bun.exe" } else { "bun" });
+    let ok = |v| if v { "OK" } else { "ausente" };
+    format!("Studio {} · SQLite {} · Bun incluído {} · navegador {} · React {} · {} ferramentas MCP · {} extensões",env!("CARGO_PKG_VERSION"),ok(store.list().is_ok()),ok(runtime.is_file()),ok(engine.join("scripts/native-browser.mjs").is_file()),ok(engine.join("scripts/visual-react.js").is_file()),imhotep_mcp::tool_definitions().as_array().map_or(0,Vec::len),imhotep_mcp::studio::plugins(store).len())
 }

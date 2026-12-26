@@ -53,6 +53,10 @@ const permissions = (write) =>
     ...(write
       ? [
           "create_project",
+          "design_memory",
+          "apply_extension",
+          "frame_claim",
+          "browser_view",
           "repair_text",
           "edit_vector",
           "copy_component",

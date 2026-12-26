@@ -1,5 +1,11 @@
 # Imhotep
 
+## Studio 0.11
+
+[Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia do Studio 0.11](docs/Studio-0.11.md)
+
+Compare o React com o desenho por região, compartilhe uma aba com o agente e mantenha as decisões do projeto em DESIGN.md. A versão também traz reservas de quadros, edição Bézier, extensões JSON e prévia de alterações no TSX.
+
 ## Studio 0.10
 
 Selecione um quadro raiz em **Dev → Verificar e exportar React** para comparar o componente no Chromium com o PNG nativo e ajustar a posição dos textos. Agentes podem usar `verify_react` via MCP. Consulte o [guia de exportação, responsividade, variantes e animações](docs/Studio-0.10.md).

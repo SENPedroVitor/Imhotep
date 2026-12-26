@@ -77,11 +77,42 @@ fn font_cache() -> &'static Mutex<HashMap<cosmic_text::fontdb::ID, FontData>> {
 
 #[derive(Debug, Clone, Default)]
 pub struct OverlayState {
+    pub vector: Option<(String, String)>,
     pub marquee: Option<(f64, f64, f64, f64)>,
     pub smart_guides: Vec<SmartGuide>,
     pub draft_shape: Option<(f64, f64, f64, f64)>,
     pub pen_anchors: Vec<VectorAnchor>,
     pub proto_wire: Option<(f64, f64, f64, f64)>,
+}
+
+pub(crate) fn edit_geometry(
+    props: &CanvasProps,
+    id: &str,
+    draft: Option<&str>,
+) -> Option<(Affine, Vec<imhotep_core::vector::VectorContour>)> {
+    let n = props.document.node(id)?;
+    let r = props.layout.get(id)?;
+    if n.locked
+        || !n.visible
+        || r.width <= 0.
+        || r.height <= 0.
+        || n.page_id.as_deref().unwrap_or("page-1") != props.active_page
+    {
+        return None;
+    }
+    let tf = Affine::translate((r.x, r.y))
+        * Affine::rotate_about(
+            n.rotation.unwrap_or_default().to_radians(),
+            (r.width / 2., r.height / 2.),
+        )
+        * Affine::scale_non_uniform(
+            r.width / n.path_width.unwrap_or(r.width).max(1.),
+            r.height / n.path_height.unwrap_or(r.height).max(1.),
+        );
+    Some((
+        tf,
+        path_to_contours(&parse_svg_path(draft.or(n.path_data.as_deref())?).ok()?),
+    ))
 }
 
 /// Builds a complete GPU-ready `vello::Scene` for the canvas viewport.
@@ -150,6 +181,21 @@ pub fn build_vello_scene(
         .collect();
 
     for root in roots {
+        if !root.visible {
+            continue;
+        }
+        if root.clip == Some(true)
+            && root.effects.is_empty()
+            && !anim_overrides.contains_key(&root.id)
+        {
+            if let Some(r) = props.layout.get(&root.id) {
+                let (x, y) = cam.world_to_screen(r.x, r.y);
+                let (right, bottom) = cam.world_to_screen(r.right(), r.bottom());
+                if right < -80. || bottom < -80. || x > viewport_w + 80. || y > viewport_h + 80. {
+                    continue;
+                }
+            }
+        }
         // Subtle ambient artboard shadow so top-level frames float cleanly on the canvas
         if root.node_type == NodeType::Frame && root.visible {
             if let Some(r) = props.layout.get(&root.id) {
@@ -336,28 +382,23 @@ pub fn build_vello_scene(
     if !overlay.pen_anchors.is_empty() {
         draw_vector_anchors(&mut scene, &overlay.pen_anchors, cam, dpr);
     } else if let Some(vid) = &props.vector_editing {
-        if let (Some(node), Some(r)) = (props.document.node(vid), props.layout.get(vid)) {
-            if let Some(d) = &node.path_data {
-                if let Ok(bez) = parse_svg_path(d) {
-                    for contour in path_to_contours(&bez) {
-                        let world_anchors: Vec<VectorAnchor> = contour
-                            .anchors
-                            .into_iter()
-                            .map(|mut a| {
-                                a.x += r.x;
-                                a.y += r.y;
-                                if let Some((hx, hy)) = a.handle_in {
-                                    a.handle_in = Some((hx + r.x, hy + r.y));
-                                }
-                                if let Some((hx, hy)) = a.handle_out {
-                                    a.handle_out = Some((hx + r.x, hy + r.y));
-                                }
-                                a
-                            })
-                            .collect();
-                        draw_vector_anchors(&mut scene, &world_anchors, cam, dpr);
+        let draft = overlay
+            .vector
+            .as_ref()
+            .filter(|v| v.0 == *vid)
+            .map(|v| v.1.as_str());
+        if let Some((tf, paths)) = edit_geometry(props, vid, draft) {
+            for mut path in paths {
+                for a in &mut path.anchors {
+                    let p = tf * Point::new(a.x, a.y);
+                    a.x = p.x;
+                    a.y = p.y;
+                    for h in [&mut a.handle_in, &mut a.handle_out].into_iter().flatten() {
+                        let p = tf * Point::from(*h);
+                        *h = (p.x, p.y);
                     }
                 }
+                draw_vector_anchors(&mut scene, &path.anchors, cam, dpr);
             }
         }
     }
@@ -400,7 +441,18 @@ pub fn build_vello_scene(
     for (name, x, y) in &props.agents {
         let (sx, sy) = cam.world_to_screen(*x, *y);
         let tr = dpr * Affine::translate((sx, sy));
-        let color = Color::from_rgba8(98, 63, 215, 255);
+        let hash = name
+            .bytes()
+            .fold(0usize, |v, c| v.wrapping_mul(31).wrapping_add(c as usize));
+        let (red, green, blue) = [
+            (98, 63, 215),
+            (0, 119, 108),
+            (197, 67, 72),
+            (32, 100, 198),
+            (151, 74, 7),
+            (169, 48, 148),
+        ][hash % 6];
+        let color = Color::from_rgba8(red, green, blue, 255);
         let mut arrow = BezPath::new();
         arrow.move_to((0., 0.));
         arrow.line_to((6., 21.));

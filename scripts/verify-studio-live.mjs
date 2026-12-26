@@ -33,7 +33,7 @@ const web = Bun.serve({
   port: 0,
   fetch: () =>
     new Response(
-      '<body><input value="private"><script>document.body.append("Dinâmico")</script><div style="margin-top:1200px">Rodapé</div>',
+      '<body><input value="private"><script>document.body.append("Dinâmico")</script><img style="position:absolute;left:180px;top:180px;width:30px;height:30px" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22%3E%3C/svg%3E"><div style="margin-top:1200px">Rodapé</div>',
       { headers: { "content-type": "text/html;charset=utf-8" } },
     ),
 });
@@ -43,6 +43,18 @@ try {
   const { html } = JSON.parse(await browser({ cmd: "capture" }));
   assert(html.includes("Dinâmico") && !html.includes("private"));
   assert(!html.includes("Rodapé"));
+  assert(JSON.parse(await browser({ cmd: "styles" })).results.colors.length);
+  assert(
+    JSON.parse(await browser({ cmd: "inspect", shared: true })).results.preview,
+  );
+  assert(JSON.parse(await browser({ cmd: "pick", x: 190, y: 190 })).html);
+  await browser({ cmd: "switch", slot: 1 });
+  await browser({ cmd: "switch", slot: 0 });
+  assert(
+    JSON.parse(
+      await browser({ cmd: "dragImage", x: 190, y: 190 }),
+    ).reference.startsWith("data:image/png"),
+  );
   const full = await browser({ cmd: "full" });
   assert(JSON.parse(full).html.includes("Rodapé"));
   const board = JSON.parse(await browser({ cmd: "reference" }));

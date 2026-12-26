@@ -72,6 +72,7 @@ enum Message {
     ToggleGrid,
     ToggleRulers,
     ToggleSnap,
+    GridCols(u32),
     ToggleAgentDrawer,
     JumpFrame(String),
     Viewport(iced::Size),
@@ -395,12 +396,25 @@ impl StudioApp {
         };
         let timer = iced::time::every(Duration::from_millis(tick_ms)).map(|_| Message::Tick);
         let drops = iced::event::listen_with(|event, _, _| match event {
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+                Some(Message::Hub(hub::HubMsg::Release))
+            }
             iced::Event::Window(iced::window::Event::FileDropped(file)) => {
                 Some(Message::ImportFile(file))
             }
             _ => None,
         });
-        Subscription::batch([keys, timer, drops])
+        let drag = if self.hub.pressed.is_some() {
+            iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                    Some(Message::Hub(hub::HubMsg::Drag(position)))
+                }
+                _ => None,
+            })
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([keys, timer, drops, drag])
     }
 
     fn commit_document(&mut self, next: Document, summary: &str) {
@@ -566,6 +580,7 @@ impl StudioApp {
             Message::ToggleDarkTheme => self.dark_mode = !self.dark_mode,
             Message::ToggleGrid => self.show_grid = !self.show_grid,
             Message::ToggleRulers => self.show_rulers = !self.show_rulers,
+            Message::GridCols(n) => self.update_selected_field("columns", json!(n)),
             Message::ToggleSnap => self.snap_to_grid = !self.snap_to_grid,
             Message::ToggleAgentDrawer => {
                 self.agent_drawer_open = !self.agent_drawer_open;
@@ -1304,6 +1319,18 @@ impl StudioApp {
                             fs::write(folder.join("Verified.json"), report.to_string())
                                 .map_err(|e| e.to_string())?;
                             let mut summary = "exports/Verified.tsx".to_owned();
+                            let mut html=String::from("<!doctype html><meta charset=utf-8><title>Imhotep · Comparação visual</title><style>body{background:#191919;color:white;font:16px system-ui;max-width:980px;margin:32px auto}img{display:block;width:100%;height:250px;background:#303030;image-rendering:pixelated}section{display:grid;gap:18px;grid-template-columns:1fr 1fr}figure{margin:0}figcaption{padding:10px}</style><h1>Diferenças no React</h1><p>Vermelho indica maior erro acumulado em cada região. A escala é relativa a cada imagem.</p>");
+                            for (i,r) in report["after"].as_array().into_iter().flatten().enumerate(){
+                                html.push_str(&format!("<h2>{} px</h2><section>",r["width"]));
+                                for (k,label) in [("before","Antes"),("after","Depois")]{
+                                    let v=&report[k][i];
+                                    let src=v["heatmap"].as_str().unwrap_or("");
+                                    if src.starts_with("data:image/png;base64,"){html.push_str(&format!("<figure><img src='{src}'><figcaption>{label} · {} pixels divergentes</figcaption></figure>",v["changed"]))}
+                                }
+                                html.push_str("</section>");
+                            }
+                            fs::write(folder.join("Heatmap.html"),html).map_err(|e|e.to_string())?;
+                            summary.push_str(" + Heatmap.html");
                             for (i, r) in
                                 report["after"].as_array().into_iter().flatten().enumerate()
                             {
@@ -1786,7 +1813,19 @@ impl StudioApp {
     fn handle_canvas_event(&mut self, ev: CanvasEvent) {
         match ev {
             CanvasEvent::CameraChanged(cam) => self.camera = cam,
+            CanvasEvent::FinishVector(id, path) => {
+                if self.document.node(&id).is_some_and(|n| !n.locked) {
+                    self.apply_ops(
+                        &[Operation::UpdateNode {
+                            id,
+                            changes: Map::from_iter([("pathData".into(), json!(path))]),
+                        }],
+                        "Editar curva Bézier",
+                    );
+                }
+            }
             CanvasEvent::SelectNodes(ids) => {
+                self.vector_editing = None;
                 self.selected = ids.into_iter().collect();
                 self.inline_editing = None;
                 self.sync_inspector();
@@ -3324,6 +3363,20 @@ impl StudioApp {
                     // Flex / Auto Layout (Paper style)
                     if n.node_type == NodeType::Frame {
                         let cur = n.layout.unwrap_or(LayoutMode::None);
+                        if cur == LayoutMode::Grid {
+                            let count = n.columns.unwrap_or(2).clamp(1, 24);
+                            col = col.push(
+                                row![
+                                    text(format!("{count} colunas")).size(12),
+                                    space::horizontal(),
+                                    button(text("−"))
+                                        .on_press(Message::GridCols((count - 1).max(1))),
+                                    button(text("+"))
+                                        .on_press(Message::GridCols((count + 1).min(24)))
+                                ]
+                                .spacing(6),
+                            );
+                        }
                         let dir_btn =
                             |m: LayoutMode, ico: Element<'a, Message>| -> Element<'a, Message> {
                                 let label = match m {

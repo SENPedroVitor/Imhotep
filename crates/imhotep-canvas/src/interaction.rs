@@ -22,11 +22,17 @@ impl Default for Camera {
 
 impl Camera {
     pub fn world_to_screen(&self, wx: f64, wy: f64) -> (f64, f64) {
-        (wx * self.zoom + self.offset_x, wy * self.zoom + self.offset_y)
+        (
+            wx * self.zoom + self.offset_x,
+            wy * self.zoom + self.offset_y,
+        )
     }
 
     pub fn screen_to_world(&self, sx: f64, sy: f64) -> (f64, f64) {
-        ((sx - self.offset_x) / self.zoom, (sy - self.offset_y) / self.zoom)
+        (
+            (sx - self.offset_x) / self.zoom,
+            (sy - self.offset_y) / self.zoom,
+        )
     }
 
     pub fn zoom_around(&mut self, sx: f64, sy: f64, factor: f64) {
@@ -152,6 +158,61 @@ pub fn compute_smart_snap(
         }
     }
 
+    // Center a layer in the gap between the nearest overlapping neighbours.
+    for vertical in [false, true] {
+        let axis = |r: &ComputedRect| {
+            if vertical {
+                (r.y, r.bottom(), r.x, r.right())
+            } else {
+                (r.x, r.right(), r.y, r.bottom())
+            }
+        };
+        let (lo, hi, a, b) = axis(&candidate);
+        let mut left = f64::NEG_INFINITY;
+        let mut right = f64::INFINITY;
+        for (id, r) in layout {
+            if moving_ids.contains(id) {
+                continue;
+            }
+            let (start, end, min, max) = axis(r);
+            if max <= a || min >= b {
+                continue;
+            }
+            if end <= lo {
+                left = left.max(end)
+            }
+            if start >= hi {
+                right = right.min(start)
+            }
+        }
+        let delta = (left + right - lo - hi) / 2.;
+        let gap = lo + delta - left;
+        if gap.is_finite() && gap > 0. && delta.abs() < if vertical { best_dy } else { best_dx } {
+            let c = (a + b) / 2.;
+            let guide = if vertical {
+                SmartGuide {
+                    x1: c,
+                    x2: c,
+                    y1: left,
+                    y2: right,
+                    label: Some(gap),
+                }
+            } else {
+                SmartGuide {
+                    x1: left,
+                    x2: right,
+                    y1: c,
+                    y2: c,
+                    label: Some(gap),
+                }
+            };
+            if vertical {
+                snapped_y = Some((delta, guide))
+            } else {
+                snapped_x = Some((delta, guide))
+            }
+        }
+    }
     if let Some((sx, g)) = snapped_x {
         dx = sx;
         guides.push(g);
@@ -203,18 +264,17 @@ pub fn hit_test_node(
         return hits.last().map(|(n, _)| n.id.clone());
     }
     // Prefer non-root non-frame children or top-most hit
-    if let Some((leaf, _)) = hits.iter().rev().find(|(n, _)| n.node_type != NodeType::Frame) {
+    if let Some((leaf, _)) = hits
+        .iter()
+        .rev()
+        .find(|(n, _)| n.node_type != NodeType::Frame)
+    {
         return Some(leaf.id.clone());
     }
     hits.last().map(|(n, _)| n.id.clone())
 }
 
-pub fn hit_test_handle(
-    rect: ComputedRect,
-    wx: f64,
-    wy: f64,
-    zoom: f64,
-) -> Option<ResizeHandle> {
+pub fn hit_test_handle(rect: ComputedRect, wx: f64, wy: f64, zoom: f64) -> Option<ResizeHandle> {
     let hit_r = 8.0 / zoom.max(0.1);
     for (h, hx, hy) in ResizeHandle::handle_positions(rect, zoom) {
         if (wx - hx).abs() <= hit_r && (wy - hy).abs() <= hit_r {

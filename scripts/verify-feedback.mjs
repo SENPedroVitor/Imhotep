@@ -57,6 +57,7 @@ try {
   for (const [i, r] of report.after.entries()) {
     assert.equal(r.width, r.renderedWidth);
     assert.equal(r.height, r.renderedHeight);
+    assert(r.heatmap.startsWith("data:image/png"));
     assert(r.changed <= report.before[i].changed);
     assert(r.error <= report.before[i].error);
   }
@@ -103,10 +104,40 @@ try {
   assert.equal(JSON.parse(sync()).changes[0].componentId, "dark");
   sync("--out", out);
   assert.equal(readFileSync(out, "utf8"), original.replace("dark", "light"));
+  assert.equal(JSON.parse(sync("--diff"))[0].to, "light");
+  sync("--write");
+  assert.equal(readFileSync(path, "utf8"), original.replace("dark", "light"));
+  writeFileSync(path, original);
   sync("--apply");
   assert.equal(JSON.parse(sync()).changes.length, 0);
   writeFileSync(path, "const b=<Button variant={theme}/>");
   assert.throws(() => sync("--apply"));
+  run([
+    "cli",
+    "install-extension",
+    join(process.cwd(), "examples/studio-ink.json"),
+  ]);
+  const memory = call("design_memory", { projectId, preferences: "Inter" });
+  assert.equal(memory.preferences, "Inter");
+  call("apply_extension", {
+    projectId,
+    extensionId: "studio-ink",
+    author: "test",
+    operationId: "ink",
+    baseRevision: memory.revision,
+  });
+  const claim = {
+    projectId,
+    frameId: "light",
+    author: "test",
+    action: "claim",
+  };
+  call("frame_claim", claim);
+  assert.throws(() => call("frame_claim", { ...claim, author: "another" }));
+  call("frame_claim", { ...claim, action: "release" });
+  call("frame_claim", { ...claim, author: "another" });
+  writeFileSync(join(dir, "tokens.css"), ":root{--accent:#123456}");
+  assert(run(["cli", "index", projectId, dir, "--apply"]).includes("accent"));
   console.log("Sincronização TSX e verificação em três tamanhos OK");
 } finally {
   rmSync(dir, { recursive: true, force: true });

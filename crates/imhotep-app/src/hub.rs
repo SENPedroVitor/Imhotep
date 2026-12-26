@@ -15,6 +15,9 @@ use std::{
 #[derive(Clone, Debug)]
 pub(super) enum HubMsg {
     Auto,
+    Utility(&'static str),
+    InstallUpdate(bool),
+    File(String),
     Checked(String),
     Go(u8),
     Agent(String),
@@ -24,6 +27,12 @@ pub(super) enum HubMsg {
     Address(String),
     Type(String),
     Web(&'static str),
+    Tab(u8),
+    Press,
+    Drag(iced::Point),
+    Release,
+    Pick,
+    Share,
     Point(iced::Point),
     Size(iced::Size),
     Connect(String),
@@ -49,7 +58,13 @@ pub(super) struct Hub {
     pub screen: u8,
     previews: HashMap<String, (i64, iced::widget::svg::Handle)>,
     pub cursors: HashMap<String, (f64, f64, f64, f64, Instant)>,
+    file: String,
     address: String,
+    pub pressed: Option<iced::Point>,
+    drop_at: Option<iced::Point>,
+    slot: u8,
+    picking: bool,
+    shared: Option<String>,
     input: String,
     pos: iced::Point,
     size: iced::Size,
@@ -147,10 +162,20 @@ fn browser_loop(data: PathBuf, rx: mpsc::Receiver<Value>, tx: mpsc::Sender<Value
                             operation_id: new_id(),
                             author: "Referências".into(),
                             operations: Some(
-                                vec![frame, img, label]
-                                    .into_iter()
-                                    .map(|node| Operation::CreateNode { node })
-                                    .collect(),
+                                (if msg["cmd"] == "dragImage" {
+                                    img.parent_id = None;
+                                    img.name = format!("Imagem · {host}");
+                                    img.x = msg["worldX"].as_f64().ok_or("x")?;
+                                    img.y = msg["worldY"].as_f64().ok_or("y")?;
+                                    img.width = reply["width"].as_f64().ok_or("largura")?;
+                                    img.height = reply["height"].as_f64().ok_or("altura")?;
+                                    vec![img]
+                                } else {
+                                    vec![frame, img, label]
+                                })
+                                .into_iter()
+                                .map(|node| Operation::CreateNode { node })
+                                .collect(),
                             ),
                             restore_revision: None,
                             spec: None,
@@ -290,7 +315,13 @@ impl Hub {
             screen: 1,
             session: new_id(),
             previews: HashMap::new(),
+            file: String::new(),
             address: String::new(),
+            pressed: None,
+            drop_at: None,
+            slot: 0,
+            picking: false,
+            shared: None,
             input: String::new(),
             pos: iced::Point::ORIGIN,
             size: iced::Size::new(400., 640.),
@@ -314,7 +345,8 @@ impl Hub {
             skill: 0,
         }
     }
-    fn queue(&mut self, msg: Value) {
+    fn queue(&mut self, mut msg: Value) {
+        msg["slot"] = self.slot.into();
         if self.busy {
             return;
         }
@@ -376,6 +408,18 @@ impl StudioApp {
         if let Ok(v) = h.recv.try_recv() {
             h.imported = v["imported"].as_str().map(String::from);
             h.busy = false;
+            if v["empty"] == true {
+                h.image = None;
+            }
+            if v["results"]["colors"].is_array() && !v["id"].is_string() {
+                let _ = fs::create_dir_all(self.data_dir.join("design"));
+                let _ = fs::write(
+                    self.data_dir
+                        .join("design")
+                        .join(format!("{}.web.json", self.project_id)),
+                    v["results"].to_string(),
+                );
+            }
             h.note = v["error"]
                 .as_str()
                 .or(v["title"].as_str())
@@ -414,7 +458,15 @@ impl StudioApp {
             };
             if !matches!(
                 kind,
-                "probe" | "answer" | "jsx" | "activity" | "cursor" | "hello" | "pins" | "reply"
+                "probe"
+                    | "answer"
+                    | "jsx"
+                    | "activity"
+                    | "cursor"
+                    | "hello"
+                    | "pins"
+                    | "view"
+                    | "reply"
             ) || id.len() != 36
                 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
             {
@@ -432,7 +484,7 @@ impl StudioApp {
                     "jsx" => 30,
                     "probe" | "answer" => 4,
                     "activity" => 5,
-                    "pins" => 23,
+                    "pins" | "view" => 23,
                     "cursor" => 5,
                     "hello" => 120,
                     _ => 60,
@@ -494,7 +546,7 @@ impl StudioApp {
             if kind == "answer" {
                 continue;
             }
-            if kind == "reply" || kind == "pins" && h.busy {
+            if kind == "reply" || matches!(kind, "pins" | "view") && h.busy {
                 continue;
             }
             let Ok(data) = fs::read(&path) else { continue };
@@ -559,7 +611,22 @@ impl StudioApp {
                         v["client"].as_str().unwrap_or("agente")
                     )
                 }
+                "view" => {
+                    if h.shared.as_deref() != Some(self.project_id.as_str())
+                        || h.screen != 2
+                        || v["project"] != self.project_id
+                    {
+                        let _ = fs::write(
+                            dir.join(format!("reply-{id}.json")),
+                            json!({"error":"Abra o navegador e ative Compartilhar IA nesta aba."})
+                                .to_string(),
+                        );
+                    } else {
+                        h.queue(json!({"cmd":v["action"],"x":v["x"],"y":v["y"],"dy":v["dy"],"id":id,"shared":true}));
+                    }
+                }
                 "pins" => {
+                    h.shared = None;
                     h.screen = 2;
                     h.address = v["query"].as_str().unwrap_or_default().into();
                     h.queue(json!({"id":id,"query":v["query"]}));
@@ -577,6 +644,68 @@ impl StudioApp {
         let h = &mut self.hub;
         match msg {
             Checked(s) => h.update_status = s,
+            File(path) => h.file = path,
+            InstallUpdate(back) => {
+                let dir = self.data_dir.clone();
+                h.update_status = "Preparando…".into();
+                return Task::perform(
+                    async move {
+                        crate::updates::install(&dir, back)
+                            .map(|_| {
+                                "Processo concluído. Reabra pelo lançador original.".to_string()
+                            })
+                            .unwrap_or_else(|e| e.to_string())
+                    },
+                    |s| Message::Hub(Checked(s)),
+                );
+            }
+            Utility(action) => {
+                let run = || -> Result<String, Box<dyn std::error::Error>> {
+                    let store = SqliteStore::open(&self.data_dir)?;
+                    match action {
+                        "install" => Ok(format!(
+                            "Extensão instalada: {}",
+                            imhotep_mcp::studio::install(&store, Path::new(h.file.trim()))?
+                        )),
+                        "design" => {
+                            let _ = imhotep_mcp::studio::design(&store, &self.project_id, None)?;
+                            Ok(format!("design/{}/DESIGN.md salvo", self.project_id))
+                        }
+                        "recover" => {
+                            let file = fs::read_dir(self.data_dir.join("recovery"))?
+                                .flatten()
+                                .filter(|e| e.path().extension().is_some_and(|s| s == "sqlite"))
+                                .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+                                .ok_or("Sem backup de inicialização")?;
+                            let copy = store.recover_copy(&file.path(), &self.project_id)?;
+                            Ok(format!("Cópia restaurada em Canvases: {}", copy.name))
+                        }
+                        "template" => {
+                            let plugin = imhotep_mcp::studio::plugins(&store)
+                                .into_iter()
+                                .find(|v| v["id"] == h.file.trim())
+                                .ok_or("Informe o ID da extensão")?;
+                            let doc: Document = serde_json::from_value(plugin["template"].clone())?;
+                            Ok(format!(
+                                "Canvas criado: {}",
+                                store.create(&doc.name.clone(), Some(doc))?.name
+                            ))
+                        }
+                        _ => Ok(format!(
+                            "{} · Agentes detectados: {} · Pacotes: {}",
+                            crate::cli::doctor(&store),
+                            clients().join(", "),
+                            imhotep_mcp::studio::plugins(&store)
+                                .iter()
+                                .filter_map(|e| e["id"].as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )),
+                    }
+                };
+                h.note = run().unwrap_or_else(|e| e.to_string());
+            }
+
             Auto => {
                 let path = self.data_dir.join("auto-download");
                 if h.updates {
@@ -592,7 +721,60 @@ impl StudioApp {
                     h.update_status = "Falha ao salvar preferência".into()
                 }
             }
+            Tab(slot) => {
+                if !h.busy {
+                    h.slot = slot;
+                    h.image = None;
+                    h.address.clear();
+                    h.input.clear();
+                    h.picking = false;
+                    h.shared = None;
+                    h.queue(json!({"cmd":"switch"}))
+                }
+            }
+            Press => {
+                if !h.busy {
+                    h.pressed = Some(h.pos);
+                    h.drop_at = None;
+                }
+            }
+            Drag(pos) => {
+                if h.pressed.is_some() {
+                    h.drop_at = Some(pos)
+                }
+            }
+            Release => {
+                let Some(start) = h.pressed.take() else {
+                    return Task::none();
+                };
+                if h.screen != 2 {
+                    return Task::none();
+                }
+                h.pos = start;
+                let point = h.drop_at.take().map(|p| (p.x - 249., p.y - 41.));
+                if let Some((x, y)) = point.filter(|(x, y)| {
+                    *x >= 0.
+                        && *y >= 0.
+                        && *x < self.presence.viewport.width
+                        && *y < self.presence.viewport.height
+                }) {
+                    let (wx, wy) = self.camera.screen_to_world(x as f64, y as f64);
+                    let scale = (h.size.width / 400.).min(h.size.height / 640.).max(0.001);
+                    h.queue(json!({"cmd":"dragImage","x":(start.x-h.size.width/2.)/scale+200.,"y":(start.y-h.size.height/2.)/scale+320.,"project":self.project_id,"page":self.active_page,"revision":self.revision,"worldX":wx,"worldY":wy}));
+                } else {
+                    return self.hub_event(Web("click"));
+                }
+            }
+            Pick => h.picking = !h.picking,
+            Share => {
+                h.shared = if h.shared.is_some() {
+                    None
+                } else {
+                    Some(self.project_id.clone())
+                }
+            }
             Go(i) => {
+                h.shared = None;
                 h.screen = i;
                 if i == 3 {
                     h.agents = clients();
@@ -666,12 +848,22 @@ impl StudioApp {
                 if cmd == "click" && (!(0.0..400.).contains(&x) || !(0.0..640.).contains(&y)) {
                     return Task::none();
                 }
+                if matches!(cmd, "go" | "pins" | "closeTab") {
+                    h.shared = None;
+                }
+                let cmd = if h.picking && cmd == "click" {
+                    h.picking = false;
+                    "pick"
+                } else {
+                    cmd
+                };
                 let mut msg = json!({"cmd":cmd,"url":h.address,"x":x,"y":y});
                 match cmd {
                     "reference" => {
                         msg = json!({"cmd":cmd,"project":self.project_id,"page":self.active_page,"revision":self.revision})
                     }
                     "pins" => {
+                        h.shared = None;
                         if h.address.trim().is_empty() {
                             h.note = "Digite um termo de busca".into();
                             return Task::none();
@@ -716,7 +908,7 @@ impl StudioApp {
                     Message::Hub(Web(if y > 0. { "up" } else { "down" }))
                 })
                 .on_move(|v| Message::Hub(Point(v)))
-                .on_press(Message::Hub(Web("click"))),
+                .on_press(Message::Hub(Press)),
             )
             .on_show(|s| Message::Hub(Size(s)))
             .on_resize(|s| Message::Hub(Size(s)))
@@ -744,6 +936,23 @@ impl StudioApp {
                 ]
                 .align_y(Alignment::Center),
                 row![
+                    pill("1", Tab(0), p, h.slot == 0),
+                    pill("2", Tab(1), p, h.slot == 1),
+                    pill("3", Tab(2), p, h.slot == 2),
+                    action("Limpar", "closeTab"),
+                    pill(
+                        if h.shared.is_some() {
+                            "Parar IA"
+                        } else {
+                            "Compartilhar IA"
+                        },
+                        Share,
+                        p,
+                        h.shared.is_some()
+                    )
+                ]
+                .spacing(4),
+                row![
                     text_input("URL ou busca no Pinterest", &h.address)
                         .size(13)
                         .on_input(|s| Message::Hub(Address(s)))
@@ -756,7 +965,8 @@ impl StudioApp {
                     action("Voltar", "back"),
                     action("Avançar", "next"),
                     action("Atualizar", "reload"),
-                    action("Pinterest", "pins")
+                    action("Pinterest", "pins"),
+                    action("Estilos", "styles")
                 ]
                 .spacing(5),
                 page,
@@ -772,9 +982,15 @@ impl StudioApp {
                 ]
                 .spacing(4),
                 row![
-                    action("Criar canvas", "capture"),
+                    pill(
+                        if h.picking { "Cancele" } else { "Recorte" },
+                        Pick,
+                        p,
+                        h.picking
+                    ),
+                    action("Canvas", "capture"),
                     action("Página inteira", "full"),
-                    action("Salvar referência", "reference")
+                    action("Referência", "reference")
                 ]
                 .spacing(4),
                 text(h.note.chars().take(54).collect::<String>())
@@ -820,7 +1036,27 @@ impl StudioApp {
                         p,
                         h.updates,
                     ))
-                    .push(text(&h.update_status).size(12));
+                    .push(text(&h.update_status).size(12))
+                    .push(
+                        row![
+                            pill("Atualizar portátil", InstallUpdate(false), p, false),
+                            pill("Voltar à base", InstallUpdate(true), p, false),
+                            pill("Diagnóstico", Utility("doctor"), p, false),
+                            pill("Recuperar cópia", Utility("recover"), p, false)
+                        ]
+                        .spacing(6),
+                    )
+                    .push(
+                        row![
+                            text_input("Caminho da extensão JSON ou ID do modelo", &h.file)
+                                .on_input(|s| Message::Hub(File(s)))
+                                .padding(8),
+                            pill("Instalar", Utility("install"), p, true),
+                            pill("Usar modelo", Utility("template"), p, false),
+                            pill("Gerar DESIGN.md", Utility("design"), p, false)
+                        ]
+                        .spacing(6),
+                    );
                 for agent in &h.agents {
                     let a = if agent == "opencode" {
                         let args = command_args(&self.data_dir);

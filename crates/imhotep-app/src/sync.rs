@@ -30,6 +30,8 @@ pub fn sync(
     file: &Path,
     apply: bool,
     out: Option<&Path>,
+    diff: bool,
+    write: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let record = store.get(id)?;
     if file.extension().is_some_and(|x| x == "tsx" || x == "jsx") {
@@ -44,9 +46,40 @@ pub fn sync(
             let name=main.semantic.as_ref().and_then(|s|s.component.as_deref()).unwrap_or(&main.name);
             Some(json!({"id":n.id,"name":name,"variant":main.variant,"component":main.id,"options":options}))
         }).collect();
+        let source = std::fs::read_to_string(file)?;
         let report = imhotep_mcp::sync_components(
-            &json!({"instances":instances,"source":std::fs::read_to_string(file)?,"direction":if out.is_some(){"out"}else{"in"}}),
+            &json!({"instances":instances,"source":source,"direction":if out.is_some()||diff||write{"out"}else{"in"}}),
         )?;
+        if diff || write {
+            use std::io::Write;
+            println!("{}", report["changes"]);
+            if diff || report["changes"].as_array().is_some_and(Vec::is_empty) {
+                return Ok(());
+            }
+            if std::fs::symlink_metadata(file)?.file_type().is_symlink() {
+                return Err("Escolha um arquivo regular".into());
+            }
+            let text = report["output"].as_str().ok_or("TSX ausente")?;
+            let backup = file.with_extension(format!("{}.bak", new_id()));
+            let temp = file.with_extension(format!("{}.tmp", new_id()));
+            let mut f = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&temp)?;
+            f.set_permissions(std::fs::metadata(file)?.permissions())?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+            drop(f);
+            if std::fs::read_to_string(file)? != source
+                || store.get(id)?.revision != record.revision
+            {
+                return Err("Arquivo ou projeto mudou. Refaça o diff.".into());
+            }
+            std::fs::copy(file, &backup)?;
+            std::fs::rename(temp, file)?;
+            println!("Backup: {}", backup.display());
+            return Ok(());
+        }
         if let Some(path) = out {
             use std::io::Write;
             let text = report["output"].as_str().ok_or("TSX ausente")?;
@@ -70,7 +103,7 @@ pub fn sync(
         }
         return commit(store, id, record.revision, ops);
     }
-    if out.is_some() {
+    if out.is_some() || diff || write {
         return Err("Use --out com TSX ou JSX".into());
     }
     let mut layers = Map::new();
@@ -158,5 +191,67 @@ fn commit(
         },
     )?;
     println!("Sincronizado na revisão {}", saved.revision);
+    Ok(())
+}
+
+pub fn index(
+    store: &SqliteStore,
+    id: &str,
+    dir: &Path,
+    apply: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let rec = store.get(id)?;
+    let report = imhotep_mcp::index_project(dir)?;
+    println!("{}", report);
+    if !apply {
+        return Ok(());
+    }
+    if report["truncated"] == true {
+        return Err("Índice incompleto".into());
+    }
+    let mut tokens = rec.document.tokens;
+    let mut added = false;
+    for v in report["variables"].as_array().ok_or("Sem variáveis")? {
+        let key = v["key"].as_str().ok_or("Nome inválido")?;
+        let raw = v["value"].as_str().unwrap_or_default();
+        let (kind, value) = if raw.starts_with('#') && imhotep_core::parse_hex_color(raw).is_some()
+        {
+            (imhotep_core::TokenType::Color, json!(raw))
+        } else if let Some(num) = raw
+            .strip_suffix("px")
+            .and_then(|n| n.parse::<f64>().ok())
+            .filter(|n| n.is_finite())
+        {
+            (imhotep_core::TokenType::Number, json!(num))
+        } else {
+            continue;
+        };
+        let tid = format!("css-{}", key.trim_start_matches('-'));
+        if let Some(t) = tokens.iter().find(|t| t.id == tid) {
+            if t.value != value {
+                return Err(format!("Valores conflitantes: {key}").into());
+            }
+        } else {
+            tokens.push(imhotep_core::Token {
+                id: tid,
+                name: key.into(),
+                token_type: kind,
+                value,
+                modes: Default::default(),
+            });
+            added = true
+        }
+    }
+    if added {
+        commit(
+            store,
+            id,
+            rec.revision,
+            vec![Operation::SetProjectData {
+                field: "tokens".into(),
+                value: json!(tokens),
+            }],
+        )?
+    }
     Ok(())
 }

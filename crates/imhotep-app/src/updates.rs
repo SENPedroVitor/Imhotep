@@ -26,7 +26,17 @@ fn version(root: &Path) -> Result<Option<String>> {
     Ok(Some(tag))
 }
 pub fn install(data: &Path, rollback: bool) -> Result<()> {
-    let root = root()?;
+    let mut root = root()?;
+    if let Some(versions) = root
+        .parent()
+        .filter(|p| p.file_name().is_some_and(|s| s == "versions"))
+    {
+        if let Some(base) = versions.parent() {
+            if version(base)?.as_deref() == root.file_name().and_then(|s| s.to_str()) {
+                root = base.to_owned()
+            }
+        }
+    }
     let engine = root.join("engine");
     if rollback {
         let marker = root.join("versions/current");

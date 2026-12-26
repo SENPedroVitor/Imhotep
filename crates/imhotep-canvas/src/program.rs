@@ -77,6 +77,7 @@ pub enum CanvasEvent {
     },
     StartInlineEdit(String),
     StartVectorEdit(String),
+    FinishVector(String, String),
     ConnectPrototype {
         source_id: String,
         target_frame_id: String,
@@ -89,6 +90,12 @@ pub enum CanvasEvent {
 
 #[derive(Debug, Clone)]
 enum DragMode {
+    Anchor {
+        id: String,
+        contour: usize,
+        index: usize,
+        part: u8,
+    },
     Pan {
         start_screen: (f64, f64),
         start_camera: Camera,
@@ -216,6 +223,40 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
                 let sy = pos.y as f64;
                 let (wx, wy) = self.props.camera.screen_to_world(sx, sy);
 
+                if self.props.tool == CanvasTool::Select {
+                    if let Some(id) = &self.props.vector_editing {
+                        if let Some((tf, paths)) =
+                            crate::scene::edit_geometry(&self.props, id, None)
+                        {
+                            for (contour, path) in paths.iter().enumerate() {
+                                for (index, a) in path.anchors.iter().enumerate() {
+                                    for (part, point) in
+                                        [Some((a.x, a.y)), a.handle_in, a.handle_out]
+                                            .into_iter()
+                                            .enumerate()
+                                    {
+                                        if let Some(xy) = point {
+                                            let p = tf * vello::kurbo::Point::from(xy);
+                                            if (p.x - wx).hypot(p.y - wy) * self.props.camera.zoom
+                                                <= 6.
+                                            {
+                                                state.drag = Some(DragMode::Anchor {
+                                                    id: id.clone(),
+                                                    contour,
+                                                    index,
+                                                    part: part as u8,
+                                                });
+                                                return Some(
+                                                    Action::request_redraw().and_capture(),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if self.props.tool == CanvasTool::Hand {
                     state.drag = Some(DragMode::Pan {
                         start_screen: (sx, sy),
@@ -383,6 +424,43 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
 
                 if let Some(drag) = state.drag.clone() {
                     match drag {
+                        DragMode::Anchor {
+                            id,
+                            contour,
+                            index,
+                            part,
+                        } => {
+                            if let Some((tf, mut paths)) =
+                                crate::scene::edit_geometry(&self.props, &id, None)
+                            {
+                                let p = tf.inverse() * vello::kurbo::Point::new(wx, wy);
+                                let a = paths.get_mut(contour)?.anchors.get_mut(index)?;
+                                match part {
+                                    1 => a.handle_in = Some((p.x, p.y)),
+                                    2 => a.handle_out = Some((p.x, p.y)),
+                                    _ => {
+                                        for h in [&mut a.handle_in, &mut a.handle_out]
+                                            .into_iter()
+                                            .flatten()
+                                        {
+                                            h.0 += p.x - a.x;
+                                            h.1 += p.y - a.y;
+                                        }
+                                        a.x = p.x;
+                                        a.y = p.y;
+                                    }
+                                }
+                                state.overlay.vector = Some((
+                                    id,
+                                    paths
+                                        .iter()
+                                        .map(|p| p.to_svg_d())
+                                        .collect::<Vec<_>>()
+                                        .join(" "),
+                                ));
+                                return Some(Action::request_redraw().and_capture());
+                            }
+                        }
                         DragMode::Pan {
                             start_screen,
                             start_camera,
@@ -508,9 +586,23 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
                 let drag = state.drag.take()?;
                 state.overlay.smart_guides.clear();
                 let pos = local_pos.unwrap_or(iced::Point::ORIGIN);
-                let (wx, wy) = self.props.camera.screen_to_world(pos.x as f64, pos.y as f64);
+                let (wx, wy) = self
+                    .props
+                    .camera
+                    .screen_to_world(pos.x as f64, pos.y as f64);
 
                 match drag {
+                    DragMode::Anchor { id, .. } => {
+                        if let Some((key, path)) = state.overlay.vector.take() {
+                            if key == id && self.props.vector_editing.as_ref() == Some(&id) {
+                                return Some(
+                                    Action::publish(CanvasEvent::FinishVector(id, path))
+                                        .and_capture(),
+                                );
+                            }
+                        }
+                        return Some(Action::request_redraw().and_capture());
+                    }
                     DragMode::Move {
                         start_world,
                         initial_rects,
@@ -578,11 +670,18 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
                         let max_y = start_world.1.max(wy);
                         let mut hits = Vec::new();
                         for n in &self.props.document.nodes {
-                            if !n.visible || n.page_id.as_deref().unwrap_or("page-1") != self.props.active_page {
+                            if !n.visible
+                                || n.page_id.as_deref().unwrap_or("page-1")
+                                    != self.props.active_page
+                            {
                                 continue;
                             }
                             if let Some(r) = self.props.layout.get(&n.id) {
-                                if r.x < max_x && r.right() > min_x && r.y < max_y && r.bottom() > min_y {
+                                if r.x < max_x
+                                    && r.right() > min_x
+                                    && r.y < max_y
+                                    && r.bottom() > min_y
+                                {
                                     hits.push(n.id.clone());
                                 }
                             }
@@ -593,8 +692,16 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
                         state.overlay.draft_shape = None;
                         let x = start_world.0.min(wx);
                         let y = start_world.1.min(wy);
-                        let w = (wx - start_world.0).abs().max(if tool == CanvasTool::Text { 180.0 } else { 120.0 });
-                        let h = (wy - start_world.1).abs().max(if tool == CanvasTool::Text { 36.0 } else { 90.0 });
+                        let w = (wx - start_world.0).abs().max(if tool == CanvasTool::Text {
+                            180.0
+                        } else {
+                            120.0
+                        });
+                        let h = (wy - start_world.1).abs().max(if tool == CanvasTool::Text {
+                            36.0
+                        } else {
+                            90.0
+                        });
                         return Some(
                             Action::publish(CanvasEvent::CreateShape {
                                 tool,
@@ -608,21 +715,15 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
                     }
                     DragMode::ProtoConnect { source_id, .. } => {
                         state.overlay.proto_wire = None;
-                        if let Some(target) = self
-                            .props
-                            .document
-                            .nodes
-                            .iter()
-                            .find(|n| {
-                                n.node_type == imhotep_core::NodeType::Frame
-                                    && n.parent_id.is_none()
-                                    && self
-                                        .props
-                                        .layout
-                                        .get(&n.id)
-                                        .is_some_and(|r| r.contains(wx, wy))
-                            })
-                        {
+                        if let Some(target) = self.props.document.nodes.iter().find(|n| {
+                            n.node_type == imhotep_core::NodeType::Frame
+                                && n.parent_id.is_none()
+                                && self
+                                    .props
+                                    .layout
+                                    .get(&n.id)
+                                    .is_some_and(|r| r.contains(wx, wy))
+                        }) {
                             return Some(
                                 Action::publish(CanvasEvent::ConnectPrototype {
                                     source_id,
@@ -689,7 +790,11 @@ fn apply_handle_resize(
         ResizeHandle::Bottom => h = (r.height + dy).max(4.0),
         ResizeHandle::BottomRight => {
             w = (r.width + dx).max(4.0);
-            h = if lock_aspect { w / aspect } else { (r.height + dy).max(4.0) };
+            h = if lock_aspect {
+                w / aspect
+            } else {
+                (r.height + dy).max(4.0)
+            };
         }
         ResizeHandle::Left => {
             let nw = (r.width - dx).max(4.0);
@@ -703,7 +808,11 @@ fn apply_handle_resize(
         }
         ResizeHandle::TopLeft => {
             let nw = (r.width - dx).max(4.0);
-            let nh = if lock_aspect { nw / aspect } else { (r.height - dy).max(4.0) };
+            let nh = if lock_aspect {
+                nw / aspect
+            } else {
+                (r.height - dy).max(4.0)
+            };
             x = r.right() - nw;
             y = r.bottom() - nh;
             w = nw;
@@ -711,7 +820,11 @@ fn apply_handle_resize(
         }
         ResizeHandle::TopRight => {
             w = (r.width + dx).max(4.0);
-            let nh = if lock_aspect { w / aspect } else { (r.height - dy).max(4.0) };
+            let nh = if lock_aspect {
+                w / aspect
+            } else {
+                (r.height - dy).max(4.0)
+            };
             y = r.bottom() - nh;
             h = nh;
         }
@@ -719,7 +832,11 @@ fn apply_handle_resize(
             let nw = (r.width - dx).max(4.0);
             x = r.right() - nw;
             w = nw;
-            h = if lock_aspect { nw / aspect } else { (r.height + dy).max(4.0) };
+            h = if lock_aspect {
+                nw / aspect
+            } else {
+                (r.height + dy).max(4.0)
+            };
         }
         ResizeHandle::Rotate => {}
     }
@@ -732,8 +849,14 @@ fn finalize_pen_path(mut anchors: Vec<VectorAnchor>, closed: bool) -> Option<Can
     }
     let min_x = anchors.iter().map(|a| a.x).fold(f64::INFINITY, f64::min);
     let min_y = anchors.iter().map(|a| a.y).fold(f64::INFINITY, f64::min);
-    let max_x = anchors.iter().map(|a| a.x).fold(f64::NEG_INFINITY, f64::max);
-    let max_y = anchors.iter().map(|a| a.y).fold(f64::NEG_INFINITY, f64::max);
+    let max_x = anchors
+        .iter()
+        .map(|a| a.x)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let max_y = anchors
+        .iter()
+        .map(|a| a.y)
+        .fold(f64::NEG_INFINITY, f64::max);
     for a in &mut anchors {
         a.x -= min_x;
         a.y -= min_y;
