@@ -376,7 +376,8 @@ fn render_node_svg(
 
 pub(crate) fn is_paint_visible(p: &Paint) -> bool {
     match p {
-        Paint::Solid { visible, .. }
+        Paint::MeshGradient { visible, .. }
+        | Paint::Solid { visible, .. }
         | Paint::LinearGradient { visible, .. }
         | Paint::RadialGradient { visible, .. }
         | Paint::AngularGradient { visible, .. } => *visible,
@@ -401,6 +402,22 @@ pub(crate) fn paint_to_svg_attr(
     *def_counter += 1;
     let gid = format!("grad-{}", *def_counter);
     let (kind, stops, opacity) = match paint {
+        Paint::MeshGradient { .. } => {
+            use base64::Engine;
+            let size = Paint::MESH_SIZE;
+            let Some(png) = paint
+                .mesh_pixels()
+                .and_then(|pixels| {
+                    tiny_skia::Pixmap::from_vec(pixels, tiny_skia::IntSize::from_wh(size, size)?)
+                })
+                .and_then(|p| p.encode_png().ok())
+            else {
+                return "none".into();
+            };
+            let data = base64::engine::general_purpose::STANDARD.encode(png);
+            defs.push_str(&format!(r#"<pattern id="{gid}" width="{w}" height="{h}" patternUnits="userSpaceOnUse"><image width="{w}" height="{h}" preserveAspectRatio="none" href="data:image/png;base64,{data}"/></pattern>"#));
+            return format!("url(#{gid})");
+        }
         Paint::Solid { color, opacity, .. } => return rgba(color, *opacity),
         Paint::LinearGradient {
             angle,

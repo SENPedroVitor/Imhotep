@@ -683,7 +683,13 @@ fn draw_node_recursive(
             };
             for paint in &fills {
                 if let Some(brush) = paint_to_vello_brush(paint, rw, rh) {
-                    scene.fill(Fill::NonZero, local_tf, &brush, None, &shape_path);
+                    scene.fill(
+                        Fill::NonZero,
+                        local_tf,
+                        &brush,
+                        mesh_transform(paint, rw, rh),
+                        &shape_path,
+                    );
                 }
             }
             for st in &node.effective_strokes(doc) {
@@ -692,7 +698,13 @@ fn draw_node_recursive(
                     if !st.dash.is_empty() {
                         stroke = stroke.with_dashes(0.0, st.dash.clone());
                     }
-                    scene.stroke(&stroke, local_tf, &brush, None, &shape_path);
+                    scene.stroke(
+                        &stroke,
+                        local_tf,
+                        &brush,
+                        mesh_transform(&st.paint, rw, rh),
+                        &shape_path,
+                    );
                 }
             }
         }
@@ -1225,8 +1237,35 @@ fn hex_to_vello_color(hex: &str, extra_opacity: f64) -> Option<Color> {
     Some(Color::from_rgba8(r, g, b, alpha))
 }
 
+fn mesh_transform(p: &Paint, w: f64, h: f64) -> Option<Affine> {
+    let size = Paint::MESH_SIZE as f64;
+    matches!(p, Paint::MeshGradient { .. }).then(|| Affine::scale_non_uniform(w / size, h / size))
+}
+
 fn paint_to_vello_brush(paint: &Paint, w: f64, h: f64) -> Option<Brush> {
     match paint {
+        Paint::MeshGradient { visible: true, .. } => {
+            use vello::peniko::{ImageAlphaType, ImageBrush, ImageData, ImageFormat};
+            static CACHE: OnceLock<Mutex<HashMap<String, ImageData>>> = OnceLock::new();
+            let key = serde_json::to_string(paint).ok()?;
+            let mut cache = CACHE.get_or_init(Default::default).lock().ok()?;
+            if cache.len() >= 128 {
+                cache.clear();
+            }
+            if !cache.contains_key(&key) {
+                cache.insert(
+                    key.clone(),
+                    ImageData {
+                        format: ImageFormat::Rgba8,
+                        alpha_type: ImageAlphaType::AlphaPremultiplied,
+                        width: Paint::MESH_SIZE,
+                        height: Paint::MESH_SIZE,
+                        data: Blob::new(Arc::new(paint.mesh_pixels()?)),
+                    },
+                );
+            }
+            Some(Brush::Image(ImageBrush::new(cache.get(&key)?.clone())))
+        }
         Paint::Solid {
             color,
             opacity,

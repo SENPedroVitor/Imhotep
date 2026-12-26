@@ -32,6 +32,18 @@ jobs:
         run: |
           xcrun swiftc -parse-as-library -emit-module -module-name ImhotepPreview generated/Design.swift
           xcrun --sdk iphonesimulator swiftc -parse-as-library -emit-module -module-name MobilePreview -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios17.0-simulator generated/Design.swift
+      - uses: oven-sh/setup-bun@v2
+        if: runner.os == 'Linux'
+      - name: Compile Vue and Svelte and typecheck React Native
+        if: runner.os == 'Linux'
+        run: |
+          cp -r generated "$RUNNER_TEMP/frameworks"
+          cp scripts/verify-frameworks.ts "$RUNNER_TEMP/frameworks/"
+          cd "$RUNNER_TEMP/frameworks"
+          echo '{"private":true}' >package.json
+          bun add --ignore-scripts @vue/compiler-sfc@3.5.48 svelte@5.63.0 react-native@0.81.5 @types/react@19 typescript@5
+          bun verify-frameworks.ts
+          bun run tsc --noEmit --strict --jsx react-jsx --module esnext --moduleResolution bundler --skipLibCheck Design.tsx
       - uses: subosito/flutter-action@v2
         if: runner.os == 'Linux'
         with:
@@ -150,8 +162,12 @@ jobs:
           Copy-Item README.md dist/imhotep-windows-x64/
           bun scripts/verify-portable.mjs dist/imhotep-windows-x64/imhotep.exe
           if ($LASTEXITCODE -ne 0) { throw "Portable verification failed" }
+          $env:RUST_BACKTRACE = "1"
           python scripts/verify-webview.py dist/imhotep-windows-x64/imhotep.exe
-          if ($LASTEXITCODE -ne 0) { throw "WebView2 verification failed" }
+          if ($LASTEXITCODE -ne 0) {
+            Get-WinEvent -FilterHashtable @{LogName="Application"; StartTime=(Get-Date).AddMinutes(-2)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'imhotep.exe' } | Select-Object -First 2 -ExpandProperty Message
+            throw "WebView2 verification failed"
+          }
           Compress-Archive -Path dist/imhotep-windows-x64 -DestinationPath ${{ matrix.artifact }}
 
       - name: Linux installers
@@ -236,6 +252,8 @@ jobs:
             --notes 'Windows x64 — Execute imhotep-windows-setup.exe ou baixe imhotep-windows-x64.zip, extraia a pasta inteira e abra Imhotep.exe. Mantenha engine ao lado do executável. Não precisa instalar Visual Studio, Bun ou Rust.
 
           Linux x64 — Use DEB, RPM, AppImage ou extraia imhotep-linux-x64.tar.gz e execute imhotep. Requer GLIBC 2.35 ou posterior.
+
+          O painel WebView usa WebView2 Runtime no Windows ou WebKitGTK 4.1 com Python GI e X11 no Linux. Consulte docs/Studio-0.15.md.
 
           Antes de atualizar, feche o editor e faça backup da pasta data.' \
             imhotep-windows-x64.zip imhotep-windows-setup.exe imhotep-linux-x64.{tar.gz,deb,rpm,AppImage} SHA256SUMS.txt

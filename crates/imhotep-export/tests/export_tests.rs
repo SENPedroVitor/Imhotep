@@ -29,3 +29,31 @@ fn exports_svg_png_html_react_tailwind() {
     let cls = node_tailwind_classes(&doc, btn);
     assert!(cls.contains("rounded-[12px]"));
 }
+
+#[test]
+fn mesh_survives_svg_png_and_react() {
+    use imhotep_core::{Node, Paint};
+    let mut doc = Document::blank("Mesh");
+    let mut frame = Node::new_frame("Grid", 0., 0., 128., 128.);
+    frame.id = "grid".into();
+    let mut paint = Paint::MeshGradient {
+        columns: 2,
+        colors: ["#ff0000", "#00ff00", "#0000ff", "#ffffff"].map(String::from).to_vec(),
+        opacity: 1.,
+        visible: true,
+    };
+    frame.fills.push(paint.clone());
+    doc.nodes.push(frame);
+    let rgba = paint.mesh_pixels().unwrap();
+    assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
+    if let Paint::MeshGradient { columns, .. } = &mut paint { *columns = 0; }
+    assert!(paint.mesh_pixels().is_none());
+    let png = render_png_scaled(&doc, Some("grid"), 1.).unwrap();
+    let pix = tiny_skia::Pixmap::decode_png(&png).unwrap();
+    assert!(pix.pixel(5, 5).unwrap().red() > 220);
+    assert!(pix.pixel(5, 5).unwrap().green() < 30);
+    assert!(pix.pixel(120, 5).unwrap().green() > 220);
+    assert!(pix.pixel(5, 120).unwrap().blue() > 220);
+    let react = export_code(&doc, CodeFormat::React, Some("grid")).unwrap();
+    assert!(react.contains("data:image/svg+xml;base64"));
+}

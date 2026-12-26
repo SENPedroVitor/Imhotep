@@ -438,6 +438,14 @@ impl shader::Program<CanvasEvent> for DesignCanvas {
                                 match part {
                                     1 => a.handle_in = Some((p.x, p.y)),
                                     2 => a.handle_out = Some((p.x, p.y)),
+                                    _ if state.modifiers.shift() => {
+                                        let from = (a.x, a.y);
+                                        imhotep_core::vector::move_junction(
+                                            &mut paths,
+                                            from,
+                                            (p.x, p.y),
+                                        );
+                                    }
                                     _ => {
                                         for h in [&mut a.handle_in, &mut a.handle_out]
                                             .into_iter()

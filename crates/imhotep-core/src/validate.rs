@@ -125,6 +125,9 @@ pub fn validate_document(mut doc: Document) -> CoreResult<Document> {
         if n.width <= 0.0 || n.height <= 0.0 {
             return Err(CoreError::bad_request("Dimensões precisam ser positivas"));
         }
+        if !n.fills.iter().chain(n.strokes.iter().map(|s|&s.paint)).all(|p|p.valid_mesh()) {
+            return Err(CoreError::bad_request("Use uma malha de 2 a 16 linhas e colunas com cores hexadecimais"));
+        }
         if let Some(fill) = &n.fill {
             if !is_valid_color(fill) {
                 return Err(CoreError::bad_request("Cor inválida"));

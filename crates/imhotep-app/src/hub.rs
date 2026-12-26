@@ -76,6 +76,7 @@ pub(super) struct Hub {
     native_check: Instant,
     native_open: bool,
     native_start: bool,
+    capture_address: Option<String>,
     previews: HashMap<String, (i64, image::Handle)>,
     pub cursors: HashMap<String, (f64, f64, f64, f64, Instant)>,
     timeline: Vec<imhotep_storage::RevisionEntry>,
@@ -350,6 +351,7 @@ impl Hub {
             native_check: Instant::now(),
             native_open: false,
             native_start: false,
+            capture_address: None,
             session: new_id(),
             previews: HashMap::new(),
             timeline: vec![],
@@ -394,6 +396,7 @@ impl Hub {
         }
     }
     pub(super) fn launch_web(&mut self, url: String) {
+        self.capture_address = Some(self.address.clone());
         self.native = true;
         self.native_start = true;
         self.screen = 2;
@@ -409,8 +412,15 @@ impl Hub {
         }
         .task()
     }
+    fn restore_capture(&mut self) {
+        self.native_start = false;
+        if let Some(address) = self.capture_address.take() {
+            self.address = address;
+        }
+    }
     pub(super) fn ensure_native(&mut self) -> Task<Message> {
         if self.native && self.screen != 2 {
+            self.restore_capture();
             self.native = false;
             self.native_open = false;
             self.native_epoch += 1;
@@ -765,6 +775,11 @@ impl StudioApp {
             Native(on) => {
                 if h.busy {
                     return Task::none();
+                }
+                if on && !h.native {
+                    h.capture_address = Some(h.address.clone());
+                } else if !on {
+                    h.restore_capture();
                 }
                 h.native = on;
                 h.shared = None;

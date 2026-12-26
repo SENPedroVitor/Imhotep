@@ -3,7 +3,7 @@ pub fn tools() -> [Value; 4] {
     [
         json!({"name":"review_layout","description":"Inspect resolved geometry, suspected overlap, text overflow estimates, WCAG contrast, token links, palette, spacing and fonts. Optional viewport width for mobile, tablet or desktop. No edits.","inputSchema":{"type":"object","properties":{"projectId":{"type":"string"},"width":{"type":"integer","minimum":240,"maximum":4096}},"required":["projectId"]}}),
         json!({"name":"repair_text","description":"Preview increasing undersized multiline text boxes without touching components. Set apply=true with revision, author and operationId to commit and recheck.","inputSchema":{"type":"object","properties":{"projectId":{"type":"string"},"apply":{"type":"boolean"},"baseRevision":{"type":"integer"},"author":{"type":"string"},"operationId":{"type":"string"}},"required":["projectId"]}}),
-        json!({"name":"edit_vector","description":"Inspect Bézier contours or edit one anchor or subdivide a segment at t (0..1). Positions and handles are absolute path coordinates. Writes require baseRevision, operationId and author.","inputSchema":{"type":"object","properties":{"projectId":{"type":"string"},"nodeId":{"type":"string"},"contour":{"type":"integer","minimum":0},"index":{"type":"integer","minimum":0},"t":{"type":"number"},"anchor":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"handleIn":{"type":"array","items":{"type":"number"}},"handleOut":{"type":"array","items":{"type":"number"}}},"required":["x","y"]},"baseRevision":{"type":"integer"},"author":{"type":"string"},"operationId":{"type":"string"}},"required":["projectId","nodeId"]}}),
+        json!({"name":"edit_vector","description":"Inspect Bézier contours or edit one anchor or subdivide a segment at t (0..1). Set junction=true to translate all coincident anchors with handles. Positions and handles are absolute path coordinates. Writes require baseRevision, operationId and author.","inputSchema":{"type":"object","properties":{"projectId":{"type":"string"},"nodeId":{"type":"string"},"contour":{"type":"integer","minimum":0},"index":{"type":"integer","minimum":0},"junction":{"type":"boolean"},"t":{"type":"number"},"anchor":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"handleIn":{"type":"array","items":{"type":"number"}},"handleOut":{"type":"array","items":{"type":"number"}}},"required":["x","y"]},"baseRevision":{"type":"integer"},"author":{"type":"string"},"operationId":{"type":"string"}},"required":["projectId","nodeId"]}}),
         json!({"name":"copy_component","description":"Copy a reusable main component and descendants from a project as an independent local component. Resolve a source project and component ID with get_design_system.","inputSchema":{"type":"object","properties":{"projectId":{"type":"string"},"sourceProjectId":{"type":"string"},"componentId":{"type":"string"},"pageId":{"type":"string"},"baseRevision":{"type":"integer"},"author":{"type":"string"},"operationId":{"type":"string"}},"required":["projectId","sourceProjectId","componentId","baseRevision","author","operationId"]}}),
     ]
 }
@@ -67,6 +67,12 @@ pub fn run(store: &SqliteStore, name: &str, a: &Value) -> Result<Value, String> 
                     return Err("Segmento inválido".into());
                 }
                 c.subdivide_segment(i, t).map_err(|e| e.to_string())?
+            } else if a["junction"] == true {
+                let point = c.anchors.get(i).ok_or("Âncora inválida")?;
+                let from = (point.x, point.y);
+                let to: imhotep_core::vector::VectorAnchor =
+                    serde_json::from_value(a["anchor"].clone()).map_err(|e| e.to_string())?;
+                imhotep_core::vector::move_junction(&mut paths, from, (to.x, to.y));
             } else {
                 *c.anchors.get_mut(i).ok_or("Âncora inválida")? =
                     serde_json::from_value(a["anchor"].clone()).map_err(|e| e.to_string())?;

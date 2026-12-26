@@ -31,7 +31,8 @@ with tempfile.TemporaryDirectory() as data, http.server.ThreadingHTTPServer(("12
         for _ in range(60):
             if ready.wait(0.5):
                 break
-            assert editor.poll() is None,"Editor encerrado"
+            if editor.poll() is not None:
+                raise RuntimeError(f"Editor encerrado com código {editor.returncode:#x}")
         assert ready.is_set(),"Sem JavaScript na WebView"
         if sys.platform.startswith("linux"):
             import re
@@ -43,5 +44,6 @@ with tempfile.TemporaryDirectory() as data, http.server.ThreadingHTTPServer(("12
             assert re.search(r'Parent window id:.*Imhotep',details),details
         print("WebView integrada OK")
     finally:
+        httpd.shutdown()
         editor.terminate()
         editor.wait(timeout=15)

@@ -83,6 +83,7 @@ enum Message {
     Redo,
     DeleteSelected,
     BooleanOp(BooleanKind),
+    SeparateBoolean,
     AlignSelected(AlignAxis),
     Distribute(bool),
     RecoverLayer(i64, String),
@@ -653,9 +654,31 @@ impl StudioApp {
                     self.apply_ops(&ops, "Excluir seleção");
                 }
             }
+            Message::SeparateBoolean => {
+                if let Some(n) = self.primary_selected() {
+                    let id = n.id.clone();
+                    self.apply_ops(
+                        &[Operation::EditBoolean {
+                            id: id.clone(),
+                            operation: None,
+                        }],
+                        "Separar formas",
+                    );
+                    if self.document.node(&id).is_none() {
+                        self.selected.clear();
+                        self.sync_inspector();
+                    }
+                }
+            }
             Message::BooleanOp(kind) => {
                 if self.selected.len() >= 2 {
-                    let ids: Vec<String> = self.selected.iter().cloned().collect();
+                    let ids = self
+                        .document
+                        .nodes
+                        .iter()
+                        .filter(|n| self.selected.contains(&n.id))
+                        .map(|n| n.id.clone())
+                        .collect();
                     let new_nid = new_id();
                     self.apply_ops(
                         &[Operation::Boolean {
@@ -666,9 +689,19 @@ impl StudioApp {
                         }],
                         "Operação booleana",
                     );
-                    self.selected.clear();
-                    self.selected.insert(new_nid);
-                    self.sync_inspector();
+                    if self.document.node(&new_nid).is_some() {
+                        self.selected.clear();
+                        self.selected.insert(new_nid);
+                        self.sync_inspector();
+                    }
+                } else if let Some(n) = self.primary_selected() {
+                    self.apply_ops(
+                        &[Operation::EditBoolean {
+                            id: n.id.clone(),
+                            operation: Some(kind),
+                        }],
+                        "Recombinar formas",
+                    );
                 }
             }
             Message::BoldPhrase(s) => {
@@ -2777,32 +2810,47 @@ impl StudioApp {
 
         // Minimal bottom-center contextual pill (Booleans/Align when 2+ selected + Grid/Snap/Zoom)
         let mut pill_row = Row::new().spacing(4).align_y(Alignment::Center);
-        if self.selected.len() >= 2 {
+        let composite = self.selected.len() == 1
+            && self
+                .primary_selected()
+                .is_some_and(|n| n.boolean_source.is_some());
+        if composite {
+            pill_row = pill_row.push(
+                button(text("Separar").size(11.5))
+                    .padding([4, 7])
+                    .style(icon_button_style(p, false))
+                    .on_press(Message::SeparateBoolean),
+            );
+        }
+        if composite || self.selected.len() >= 2 {
             pill_row = pill_row
                 .push(
-                    button(text("Union").size(11.5))
+                    button(text("Unir").size(11.5))
                         .padding([4, 7])
                         .style(icon_button_style(p, false))
                         .on_press(Message::BooleanOp(BooleanKind::Union)),
                 )
                 .push(
-                    button(text("Subtract").size(11.5))
+                    button(text("Subtrair").size(11.5))
                         .padding([4, 7])
                         .style(icon_button_style(p, false))
                         .on_press(Message::BooleanOp(BooleanKind::Subtract)),
                 )
                 .push(
-                    button(text("Intersect").size(11.5))
+                    button(text("Intersectar").size(11.5))
                         .padding([4, 7])
                         .style(icon_button_style(p, false))
                         .on_press(Message::BooleanOp(BooleanKind::Intersect)),
                 )
                 .push(
-                    button(text("Exclude").size(11.5))
+                    button(text("Excluir interseção").size(11.5))
                         .padding([4, 7])
                         .style(icon_button_style(p, false))
                         .on_press(Message::BooleanOp(BooleanKind::Exclude)),
-                )
+                );
+        }
+        if self.selected.len() >= 2 {
+            pill_row = pill_row
                 .push(hint(
                     button(icons::align_left(13.0, p.text_secondary))
                         .padding(5)

@@ -531,6 +531,14 @@ pub struct GradientStop {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Paint {
+    MeshGradient {
+        columns: usize,
+        colors: Vec<String>,
+        #[serde(default = "default_one")]
+        opacity: f64,
+        #[serde(default = "default_true")]
+        visible: bool,
+    },
     Solid {
         color: String,
         #[serde(default = "default_one")]
@@ -630,7 +638,17 @@ pub enum Effect {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct BooleanSource {
+    pub operation: crate::geometry::BooleanKind,
+    pub operands: Vec<(usize, Node)>,
+    pub bounds: [f64; 4],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Node {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boolean_source: Option<Box<BooleanSource>>,
     pub id: String,
     #[serde(rename = "type")]
     pub node_type: NodeType,
@@ -772,6 +790,7 @@ impl Node {
             page_id: None,
             rotation: None,
             path_data: None,
+            boolean_source: None,
             path_width: None,
             path_height: None,
             src: None,
@@ -1251,5 +1270,70 @@ pub fn format_hex_color(r: u8, g: u8, b: u8, a: u8) -> String {
         format!("#{r:02X}{g:02X}{b:02X}")
     } else {
         format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+    }
+}
+
+impl Paint {
+    pub const MESH_SIZE: u32 = 128;
+    pub fn valid_mesh(&self) -> bool {
+        match self {
+            Self::MeshGradient {
+                columns,
+                colors,
+                opacity,
+                ..
+            } => {
+                (2..=16).contains(columns)
+                    && colors.len() % columns == 0
+                    && (2..=16).contains(&(colors.len() / columns))
+                    && colors
+                        .iter()
+                        .all(|c| c.is_ascii() && parse_hex_color(c).is_some())
+                    && (0.0..=1.0).contains(opacity)
+            }
+            _ => true,
+        }
+    }
+    /// Premultiplied RGBA shared by Vello and the SVG/React texture.
+    pub fn mesh_pixels(&self) -> Option<Vec<u8>> {
+        let Self::MeshGradient {
+            columns,
+            colors,
+            opacity,
+            visible: true,
+        } = self
+        else {
+            return None;
+        };
+        if !self.valid_mesh() {
+            return None;
+        }
+        let cells: Vec<_> = colors
+            .iter()
+            .map(|s| {
+                let (r, g, b, a) = parse_hex_color(s).unwrap();
+                let alpha = a as f64 * opacity / 255.;
+                [r, g, b, 255].map(|v| v as f64 * alpha)
+            })
+            .collect();
+        let cols = *columns;
+        let axis = |i: u32, n: usize| {
+            let v = i as f64 * (n - 1) as f64 / (Self::MESH_SIZE - 1) as f64;
+            let start = (v as usize).min(n - 2);
+            (start, v - start as f64)
+        };
+        let mut pixels = Vec::with_capacity((Self::MESH_SIZE * Self::MESH_SIZE * 4) as usize);
+        for y in 0..Self::MESH_SIZE {
+            let (row, v) = axis(y, cells.len() / cols);
+            for x in 0..Self::MESH_SIZE {
+                let (col, u) = axis(x, cols);
+                let i = row * cols + col;
+                for k in 0..4 {
+                    let mix = |j: usize| cells[j][k] * (1. - u) + cells[j + 1][k] * u;
+                    pixels.push((mix(i) * (1. - v) + mix(i + cols) * v).round() as u8);
+                }
+            }
+        }
+        Some(pixels)
     }
 }

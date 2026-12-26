@@ -174,7 +174,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "apply_patch",
-            "description": "Aplica um lote transacional de operações com controle de concorrência otimista.",
+            "description": "Lote transacional. boolean com ids e operation (union, subtract, intersect, exclude) preserva as formas no resultado. edit_boolean com id e operation recombina, sem operation separa. Em fills, meshGradient recebe columns e colors hex em ordem de linhas (2 a 16 por eixo).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

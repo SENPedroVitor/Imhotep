@@ -54,6 +54,10 @@ pub enum Operation {
     DeletePage {
         id: String,
     },
+    EditBoolean {
+        id: String,
+        operation: Option<BooleanKind>,
+    },
     Boolean {
         ids: Vec<String>,
         operation: BooleanKind,
@@ -118,7 +122,7 @@ pub enum Operation {
     },
 }
 
-const IMMUTABLE_KEYS: &[&str] = &["id", "type"];
+const IMMUTABLE_KEYS: &[&str] = &["id", "type", "booleanSource"];
 const NON_PROPAGATED_KEYS: &[&str] = &[
     "id",
     "type",
@@ -164,6 +168,15 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                     .position(|n| n.id == *id)
                     .ok_or_else(|| CoreError::not_found("Elemento não encontrado"))?;
 
+                if doc.nodes[idx].boolean_source.is_some()
+                    && ["pathData", "pathWidth", "pathHeight"]
+                        .iter()
+                        .any(|key| changes.contains_key(*key))
+                {
+                    return Err(CoreError::bad_request(
+                        "Separe as formas antes de editar o caminho",
+                    ));
+                }
                 // Apply recursive constraints resize when resizing a free-layout frame
                 let is_frame = doc.nodes[idx].node_type == NodeType::Frame;
                 let new_w = changes.get("width").and_then(Value::as_f64);
@@ -369,6 +382,55 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                     .retain(|n| n.page_id.as_deref() != Some(id.as_str()));
                 had_delete = true;
             }
+            Operation::EditBoolean { id, operation } => {
+                let index = doc
+                    .nodes
+                    .iter()
+                    .position(|n| n.id == *id)
+                    .ok_or_else(|| CoreError::not_found("Forma ausente"))?;
+                let n = &mut doc.nodes[index];
+                let mut src = n
+                    .boolean_source
+                    .take()
+                    .ok_or_else(|| CoreError::bad_request("Sem formas originais"))?;
+                let [x, y, w, h] = src.bounds;
+                if n.locked || n.rotation.unwrap_or_default() != 0. || w != n.width || h != n.height
+                {
+                    return Err(CoreError::bad_request(
+                        "Desbloqueie e restaure tamanho e rotação antes de separar ou recombinar",
+                    ));
+                }
+                for (_, a) in &mut src.operands {
+                    a.x += n.x - x;
+                    a.y += n.y - y;
+                    a.page_id = n.page_id.clone();
+                    a.parent_id = n.parent_id.clone();
+                }
+                if let Some(op) = operation {
+                    let refs = src.operands.iter().map(|(_, a)| a).collect::<Vec<_>>();
+                    let path = boolean_combine(&refs, *op, id.clone())?;
+                    src.operation = *op;
+                    src.bounds = [path.x, path.y, path.width, path.height];
+                    [n.x, n.y, n.width, n.height] = src.bounds;
+                    n.path_data = path.path_data;
+                    n.path_width = path.path_width;
+                    n.path_height = path.path_height;
+                    if n.name.starts_with("Boolean ") {
+                        n.name = path.name;
+                    }
+                    n.boolean_source = Some(src);
+                } else {
+                    doc.nodes.remove(index);
+                    src.operands.sort_by_key(|(z, _)| *z);
+                    for (z, a) in src.operands {
+                        if doc.node(&a.id).is_some() {
+                            return Err(CoreError::bad_request("ID da forma original em uso"));
+                        }
+                        doc.nodes.insert(z.min(doc.nodes.len()), a);
+                    }
+                    had_delete = true;
+                }
+            }
             Operation::Boolean {
                 ids,
                 operation,
@@ -382,9 +444,42 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                         .ok_or_else(|| CoreError::not_found("Elemento não encontrado"))?;
                     refs.push(n);
                 }
-                let result = boolean_combine(&refs, *operation, id.clone().unwrap_or_else(new_id))?;
+                let mut result =
+                    boolean_combine(&refs, *operation, id.clone().unwrap_or_else(new_id))?;
                 if !keep_originals {
                     let remove_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                    if remove_set.len() != refs.len()
+                        || refs.iter().any(|a| {
+                            a.locked
+                                || a.page_id != result.page_id
+                                || a.parent_id != result.parent_id
+                                || !matches!(
+                                    a.node_type,
+                                    NodeType::Rectangle
+                                        | NodeType::Ellipse
+                                        | NodeType::Path
+                                        | NodeType::Star
+                                        | NodeType::Polygon
+                                )
+                        })
+                    {
+                        return Err(CoreError::bad_request(
+                            "Selecione formas distintas, desbloqueadas e do mesmo grupo",
+                        ));
+                    }
+                    result.boolean_source = Some(Box::new(BooleanSource {
+                        operation: *operation,
+                        bounds: [result.x, result.y, result.width, result.height],
+                        operands: refs
+                            .into_iter()
+                            .map(|a| {
+                                (
+                                    doc.nodes.iter().position(|b| b.id == a.id).unwrap(),
+                                    a.clone(),
+                                )
+                            })
+                            .collect(),
+                    }));
                     doc.nodes.retain(|n| !remove_set.contains(n.id.as_str()));
                     had_delete = true;
                 }
