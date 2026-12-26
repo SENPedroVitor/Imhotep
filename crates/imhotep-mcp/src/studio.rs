@@ -22,6 +22,9 @@ fn load(path: &Path) -> Result<Value, String> {
     }
     let v: Value = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
+    validate(v)
+}
+fn validate(v: Value) -> Result<Value, String> {
     let id = v["id"].as_str().ok_or("id ausente")?;
     if v["version"] != 1
         || id.is_empty()
@@ -50,23 +53,48 @@ fn load(path: &Path) -> Result<Value, String> {
     Ok(v)
 }
 pub fn install(store: &SqliteStore, path: &Path) -> Result<String, String> {
+    if let Some(url) = path.to_str().filter(|p| p.starts_with("https://")) {
+        let v = validate(design::invoke("github-extension", &json!({"url":url}))?)?;
+        return save_plugin(store, v, false);
+    }
+    save_plugin(store, load(path)?, true)
+}
+fn save_plugin(store: &SqliteStore, v: Value, enabled: bool) -> Result<String, String> {
     use std::io::Write;
-    let v = load(path)?;
     let dir = store.directory.join("extensions");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let id = v["id"].as_str().unwrap();
+    if dir.join(format!("{id}.json")).exists() {
+        return Err("Extensão já instalada".into());
+    }
+    if dir.join(format!("{id}.disabled")).exists() {
+        return Err("Extensão desativada. Ative no painel.".into());
+    }
     fs::OpenOptions::new()
         .create_new(true)
         .write(true)
-        .open(dir.join(format!("{id}.json")))
+        .open(dir.join(format!(
+            "{id}.{}",
+            if enabled { "json" } else { "disabled" }
+        )))
         .and_then(|mut f| f.write_all(v.to_string().as_bytes()))
         .map_err(|e| e.to_string())?;
-    Ok(id.into())
+    if enabled {
+        Ok(id.into())
+    } else {
+        Ok(format!("{id} · desativada. Revise antes de ativar."))
+    }
 }
 pub fn design(store: &SqliteStore, id: &str, note: Option<&str>) -> Result<Value, String> {
     let rec = store.get(id).map_err(|e| e.to_string())?;
     let d = &rec.document;
     let mut names = std::collections::BTreeMap::<String, Vec<&str>>::new();
+    let mut usage = std::collections::HashMap::new();
+    for n in &d.nodes {
+        if let Some(id) = &n.component_id {
+            *usage.entry(id).or_insert(0usize) += 1
+        }
+    }
     let mut library = vec![];
     for n in &d.nodes {
         if n.component_main == Some(true) {
@@ -75,10 +103,11 @@ pub fn design(store: &SqliteStore, id: &str, note: Option<&str>) -> Result<Value
                 .or_default()
                 .push(&n.id);
             library.push(
-                json!({"id":n.id,"name":n.name,"variant":n.variant,"family":n.component_set_id}),
+                json!({"id":n.id,"name":n.name,"variant":n.variant,"family":n.component_set_id,"instances":usage.get(&n.id).copied().unwrap_or_default()}),
             );
         }
     }
+    library.sort_by_key(|v| std::cmp::Reverse(v["instances"].as_u64().unwrap_or(0)));
     names.retain(|_, v| v.len() > 1);
     let stats = imhotep_export::review::audit(d, None);
     let pref = store.preferences(id, note).map_err(|e| e.to_string())?;
@@ -257,4 +286,77 @@ fn transform(plugin: &Value, nodes: &[&imhotep_core::Node]) -> Result<Vec<Operat
         }
     }
     Ok(ops)
+}
+pub fn catalog(store: &SqliteStore) -> Vec<(String, String, bool)> {
+    let mut list = vec![];
+    for entry in fs::read_dir(store.directory.join("extensions"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let p = entry.path();
+        if !matches!(
+            p.extension().and_then(|v| v.to_str()),
+            Some("json" | "disabled")
+        ) {
+            continue;
+        }
+        if let Ok(v) = load(&p) {
+            let id = v["id"].as_str().unwrap();
+            if p.file_stem().and_then(|n| n.to_str()) != Some(id) {
+                continue;
+            }
+            let labels = [
+                ("wasm", "Geometria local"),
+                ("skill", "Instruções ao agente"),
+                ("tokens", "Tokens"),
+                ("template", "Modelo"),
+            ]
+            .into_iter()
+            .filter_map(|(k, v2)| v.get(k).map(|_| v2))
+            .collect::<Vec<_>>()
+            .join(" · ");
+            list.push((id.to_string(), labels, p.extension().unwrap() == "json"));
+        }
+    }
+    list.sort();
+    list
+}
+pub fn toggle(store: &SqliteStore, id: &str, enable: bool) -> Result<(), String> {
+    if !catalog(store)
+        .iter()
+        .any(|(name, _, active)| name == id && *active != enable)
+    {
+        return Err("Extensão indisponível".into());
+    }
+    let dir = store.directory.join("extensions");
+    let active = dir.join(format!("{id}.json"));
+    let off = dir.join(format!("{id}.disabled"));
+    let (src, dst) = if enable { (off, active) } else { (active, off) };
+    if dst.exists() {
+        return Err("Destino já existe".into());
+    }
+    fs::rename(src, dst).map_err(|e| e.to_string())
+}
+
+#[test]
+fn catalog_retains_disabled_extensions_without_loading_their_skills() {
+    let dir = std::env::temp_dir().join(new_id());
+    let store = SqliteStore::open(&dir).unwrap();
+    let file = dir.join("sample.json");
+    fs::write(
+        &file,
+        json!({"id":"check","version":1,"skill":"test"}).to_string(),
+    )
+    .unwrap();
+    install(&store, &file).unwrap();
+    assert_eq!(plugins(&store).len(), 1);
+    toggle(&store, "check", false).unwrap();
+    assert!(plugins(&store).is_empty());
+    assert!(!catalog(&store)[0].2);
+    assert!(install(&store, &file).is_err());
+    toggle(&store, "check", true).unwrap();
+    assert_eq!(plugins(&store).len(), 1);
+    drop(store);
+    fs::remove_dir_all(dir).unwrap();
 }

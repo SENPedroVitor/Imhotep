@@ -1,10 +1,16 @@
 <!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Imhotep • Protótipo</title>
-<style>body{margin:0;background:#171715;color:white;font:14px system-ui}header{display:flex;gap:10px;padding:14px;align-items:center}button,select{border:0;border-radius:16px;padding:8px 16px}main{margin:auto;max-width:100%;position:relative}svg{max-width:100%;height:auto;display:block;margin:auto}aside{position:absolute;inset:0;background:#0005;display:grid;place-items:center}aside:empty{display:none}[role=button]{cursor:pointer} [role=button]:focus{outline:2px solid dodgerblue}</style>
+<style>body{margin:0;background:#171715;color:white;font:14px system-ui}header{display:flex;gap:10px;padding:14px;align-items:center}button,select{border:0;border-radius:16px;padding:8px 16px}main{margin:auto;max-width:100%;position:relative}svg{max-width:100%;height:auto;display:block;margin:auto}aside{position:absolute;inset:0;background:#0005;display:grid;place-items:center}aside:empty{display:none}[role=button]{cursor:pointer} [role=button]:focus{outline:2px solid dodgerblue}header{position:sticky;top:0;z-index:2;background:#171715;flex-wrap:wrap}
+[role=button]:hover{filter:brightness(1.08)}[role=button]:active{filter:brightness(.87)}
+[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+input{width:100%;height:100%;padding:0 10px;box-sizing:border-box;background:transparent;border:0;border-radius:6px;font:16px system-ui}
+input:focus-visible{outline:2px solid #1261d6;outline-offset:-2px}
+</style>
 <header><button id="back">Voltar</button><select aria-label="Largura" id="device"><option value="100%">Original</option><option value="390px">Celular</option><option value="768px">Tablet</option><option value="1440px">Desktop</option></select><span id="title"></span></header>
 <main><section></section><aside></aside></main>
 <script>
 const data=__IMHOTEP_DATA__,frames=new Map(data.frames),names=new Map(data.names),historyStack=[]
 const el=s=>document.querySelector(s),stage=el('section'),overlay=el('aside')
+const controls=new Map(data.controls),values=new Map()
 let current=data.start||frames.keys().next().value
 const reduced=matchMedia('(prefers-reduced-motion:reduce)')
 function mount(target,id){
@@ -20,6 +26,23 @@ function mount(target,id){
  target.replaceChildren(document.importNode(svg,true))
  for(const node of target.querySelectorAll('[data-node-id]')){
  const id=node.dataset.nodeId
+ const c=controls.get(id)
+ if(c?.disabled)node.setAttribute("aria-disabled","true")
+ if(c?.tag==="input"){
+ const box=document.createElementNS("http://www.w3.org/2000/svg","foreignObject")
+ box.setAttribute("width",c.width);box.setAttribute("height",c.height)
+ const input=document.createElement("input")
+ input.type=["text","number","email","search","tel","url"].includes(c.type)?c.type:"text"
+ input.placeholder=c.placeholder;input.disabled=c.disabled;input.autocomplete="off"
+ input.setAttribute("aria-label",c.label||c.placeholder)
+ input.value=values.get(id)||""
+ input.oninput=()=>values.set(id,input.value)
+ input.onclick=e=>e.stopPropagation()
+ node.querySelectorAll("text").forEach(n=>n.setAttribute("visibility","hidden"))
+ box.append(input);node.append(box)
+ continue
+ }
+ if(c?.disabled){node.onclick=e=>e.stopPropagation();continue}
  const links=data.links.filter(i=>i.sourceId===id&&!i.condition)
  for(const i of links){
  const run=e=>{e.stopPropagation();go(i)}
@@ -62,6 +85,7 @@ function go(i){
  if(i.action==="overlay")return mount(overlay,i.targetId)
  if(i.action==="navigate"){historyStack.push(current);show(i.targetId,i.transition)}
 }
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&overlay.firstChild)back()})
 el('#back').onclick=back
 el('#device').onchange=e=>el('main').style.width=e.target.value
 show(current)

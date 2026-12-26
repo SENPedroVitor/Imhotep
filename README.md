@@ -1,5 +1,11 @@
 # Imhotep
 
+## Studio 0.13
+
+[Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia e checklist das dez frentes](docs/Studio-0.13.md)
+
+Abra **Histórico** para reproduzir revisões e criar uma proposta. Em **Agentes e skills**, salve preferências por projeto e controle as extensões. O servidor MCP expõe 45 ferramentas, incluindo studio_review, design_branch e layout_grid.
+
 ## Studio 0.12
 
 [Guia da versão](docs/Studio-0.12.md) · [Downloads](https://github.com/SENPedroVitor/Imhotep/releases/latest)

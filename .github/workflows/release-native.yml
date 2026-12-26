@@ -88,6 +88,15 @@ jobs:
           xvfb-run -a -s '-screen 0 1440x960x24' bun scripts/verify-window.mjs dist/imhotep-linux-x64/imhotep
           tar -czf ${{ matrix.artifact }} -C dist imhotep-linux-x64
 
+      - name: Sign Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          IMHOTEP_SIGNING_PFX_BASE64: ${{ secrets.IMHOTEP_SIGNING_PFX_BASE64 }}
+          IMHOTEP_SIGNING_PASSWORD: ${{ secrets.IMHOTEP_SIGNING_PASSWORD }}
+          IMHOTEP_REQUIRE_SIGNATURE: ${{ vars.IMHOTEP_REQUIRE_SIGNATURE }}
+        run: ./packaging/sign-windows.ps1 -Path target/${{ matrix.target }}/release/imhotep.exe
+
       - name: Package Windows zip
         if: runner.os == 'Windows'
         shell: pwsh
@@ -120,6 +129,15 @@ jobs:
           if ($setup.ExitCode -ne 0) { throw "Installation failed" }
           & "$dir\Imhotep.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "Installed executable failed" }
+
+      - name: Sign Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          IMHOTEP_SIGNING_PFX_BASE64: ${{ secrets.IMHOTEP_SIGNING_PFX_BASE64 }}
+          IMHOTEP_SIGNING_PASSWORD: ${{ secrets.IMHOTEP_SIGNING_PASSWORD }}
+          IMHOTEP_REQUIRE_SIGNATURE: ${{ vars.IMHOTEP_REQUIRE_SIGNATURE }}
+        run: ./packaging/sign-windows.ps1 -Path ./imhotep-windows-setup.exe
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4

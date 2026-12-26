@@ -14,6 +14,15 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub(super) enum HubMsg {
+    Replay,
+    InspectRevision(usize),
+    ForkRevision,
+    Favorite,
+    Visit(String),
+    Forget,
+    Preferences(String),
+    Installed(String),
+    TogglePlugin(String, bool),
     Auto,
     Utility(&'static str),
     InstallUpdate(bool),
@@ -56,8 +65,16 @@ pub(super) struct Hub {
     update_status: String,
     updates: bool,
     pub screen: u8,
-    previews: HashMap<String, (i64, iced::widget::svg::Handle)>,
+    previews: HashMap<String, (i64, image::Handle)>,
     pub cursors: HashMap<String, (f64, f64, f64, f64, Instant)>,
+    timeline: Vec<imhotep_storage::RevisionEntry>,
+    moment: usize,
+    sample: Option<image::Handle>,
+    replay: Option<Instant>,
+    favorites: Vec<String>,
+    history: Vec<String>,
+    prefs: String,
+    catalog: Vec<(String, String, bool)>,
     file: String,
     address: String,
     pub pressed: Option<iced::Point>,
@@ -246,6 +263,9 @@ fn command_args(data: &Path) -> Vec<String> {
     ]
 }
 fn configure(which: String, data: PathBuf) -> String {
+    if which == "opencode" {
+        return register_opencode(&data).unwrap_or_else(|e| e.to_string());
+    }
     if which == "codex" {
         let args = command_args(&data);
         let servers = Command::new("codex")
@@ -315,6 +335,17 @@ impl Hub {
             screen: 1,
             session: new_id(),
             previews: HashMap::new(),
+            timeline: vec![],
+            moment: 0,
+            sample: None,
+            replay: None,
+            favorites: fs::read(data.join("favorites.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default(),
+            history: vec![],
+            prefs: String::new(),
+            catalog: vec![],
             file: String::new(),
             address: String::new(),
             pressed: None,
@@ -369,14 +400,33 @@ impl Hub {
             .collect::<Vec<_>>()
         {
             if let Ok(record) = store.get(&item.id) {
-                let svg = imhotep_export::svg::render_svg_body(&record.document, None);
-                self.previews.insert(
-                    item.id,
-                    (
-                        record.revision,
-                        iced::widget::svg::Handle::from_memory(svg.into_bytes()),
-                    ),
-                );
+                if let Ok(bytes) = imhotep_export::png::thumbnail(&record.document, 420) {
+                    self.previews
+                        .insert(item.id, (record.revision, image::Handle::from_bytes(bytes)));
+                }
+            }
+        }
+    }
+    fn inspect_revision(&mut self, data: &Path, project: &str, index: usize) {
+        self.sample = None;
+        if let Some(item) = self.timeline.get(index) {
+            self.moment = index;
+            match SqliteStore::open(data).and_then(|s| s.snapshot(project, item.revision)) {
+                Ok(doc) => {
+                    match imhotep_export::png::thumbnail(&doc, 1440) {
+                        Ok(bytes) => self.sample = Some(image::Handle::from_bytes(bytes)),
+                        Err(e) => {
+                            self.note = e.to_string();
+                            self.replay = None;
+                            return;
+                        }
+                    }
+                    self.note = format!("r{} · {} · {}", item.revision, item.author, item.summary)
+                }
+                Err(e) => {
+                    self.note = e.to_string();
+                    self.replay = None;
+                }
             }
         }
     }
@@ -404,6 +454,14 @@ impl StudioApp {
     pub(super) fn hub_tick(&mut self) {
         let dir = self.data_dir.join("bridge");
         let h = &mut self.hub;
+        if h.screen == 4 && h.replay.is_some_and(|t| t.elapsed().as_millis() >= 900) {
+            if h.moment + 1 < h.timeline.len() {
+                h.replay = Some(Instant::now());
+                h.inspect_revision(&self.data_dir, &self.project_id, h.moment + 1)
+            } else {
+                h.replay = None;
+            }
+        }
         h.cursors.retain(|_, v| v.4.elapsed().as_secs() < 5);
         if let Ok(v) = h.recv.try_recv() {
             h.imported = v["imported"].as_str().map(String::from);
@@ -426,7 +484,16 @@ impl StudioApp {
                 .unwrap_or_default()
                 .into();
             if let Some(url) = v["url"].as_str() {
-                h.address = url.into()
+                if url != h.address {
+                    h.shared = None;
+                }
+                h.address = url.into();
+                if (url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 2048
+                {
+                    h.history.retain(|u| u != url);
+                    h.history.insert(0, url.into());
+                    h.history.truncate(24);
+                }
             }
             if let Some(bytes) = v["png"]
                 .as_str()
@@ -645,6 +712,77 @@ impl StudioApp {
         match msg {
             Checked(s) => h.update_status = s,
             File(path) => h.file = path,
+            Visit(url) => {
+                h.address = url;
+                h.shared = None;
+                return self.hub_event(Web("go"));
+            }
+            Forget => {
+                h.history.clear();
+                h.note = "Histórico desta sessão limpo".into();
+            }
+            Replay => {
+                if h.replay.take().is_none() {
+                    h.replay = Some(Instant::now());
+                    if h.moment + 1 == h.timeline.len() {
+                        h.inspect_revision(&self.data_dir, &self.project_id, 0)
+                    }
+                }
+            }
+            InspectRevision(i) => {
+                h.replay = None;
+                h.inspect_revision(&self.data_dir, &self.project_id, i);
+            }
+            ForkRevision => {
+                h.replay = None;
+                if let Some(item) = h.timeline.get(h.moment) {
+                    let result = SqliteStore::open(&self.data_dir).and_then(|store| {
+                        let mut doc = store.snapshot(&self.project_id, item.revision)?;
+                        doc.name = format!("{} · proposta r{}", doc.name, item.revision);
+                        store.create("", Some(doc))
+                    });
+                    match result {
+                        Ok(rec) => h.imported = Some(rec.id),
+                        Err(e) => h.note = e.to_string(),
+                    }
+                }
+            }
+            Favorite => {
+                let url = h.address.trim();
+                if !(url.starts_with("https://") || url.starts_with("http://"))
+                    || url.len() > 2048
+                    || url.split('/').nth(2).unwrap_or("").contains('@')
+                {
+                    h.note = "Abra uma página HTTP ou HTTPS".into();
+                    return Task::none();
+                }
+                let mut links = h.favorites.clone();
+                if links.iter().any(|u| u == url) {
+                    links.retain(|u| u != url)
+                } else {
+                    links.insert(0, url.into());
+                    links.truncate(100)
+                }
+                match fs::write(
+                    self.data_dir.join("favorites.json"),
+                    json!(links).to_string(),
+                ) {
+                    Ok(()) => {
+                        h.favorites = links;
+                        h.note = "Favoritos atualizados".into()
+                    }
+                    Err(e) => h.note = e.to_string(),
+                }
+            }
+            Preferences(v) => h.prefs = v,
+            TogglePlugin(id, active) => {
+                if let Ok(store) = SqliteStore::open(&self.data_dir) {
+                    h.note = imhotep_mcp::studio::toggle(&store, &id, active)
+                        .map(|_| format!("{id} atualizado"))
+                        .unwrap_or_else(|e| e);
+                    h.catalog = imhotep_mcp::studio::catalog(&store)
+                }
+            }
             InstallUpdate(back) => {
                 let dir = self.data_dir.clone();
                 h.update_status = "Preparando…".into();
@@ -659,10 +797,36 @@ impl StudioApp {
                     |s| Message::Hub(Checked(s)),
                 );
             }
+            Installed(status) => {
+                h.note = status;
+                if let Ok(store) = SqliteStore::open(&self.data_dir) {
+                    h.catalog = imhotep_mcp::studio::catalog(&store)
+                }
+            }
+            Utility("install") if h.file.trim().starts_with("https://") => {
+                let dir = self.data_dir.clone();
+                let url = h.file.trim().to_string();
+                h.note = "Buscando manifesto no GitHub…".into();
+                let (tx, rx) = iced::futures::channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    let result = SqliteStore::open(dir)
+                        .map_err(|e| e.to_string())
+                        .and_then(|s| imhotep_mcp::studio::install(&s, Path::new(&url)));
+                    let _ = tx.send(result.unwrap_or_else(|e| e));
+                });
+                return Task::perform(
+                    async move { rx.await.unwrap_or_else(|_| "Download interrompido".into()) },
+                    |s| Message::Hub(Installed(s)),
+                );
+            }
             Utility(action) => {
                 let run = || -> Result<String, Box<dyn std::error::Error>> {
                     let store = SqliteStore::open(&self.data_dir)?;
                     match action {
+                        "prefs" => {
+                            imhotep_mcp::studio::design(&store, &self.project_id, Some(&h.prefs))?;
+                            Ok("Preferências salvas no projeto".into())
+                        }
                         "install" => Ok(format!(
                             "Extensão instalada: {}",
                             imhotep_mcp::studio::install(&store, Path::new(h.file.trim()))?
@@ -704,6 +868,11 @@ impl StudioApp {
                     }
                 };
                 h.note = run().unwrap_or_else(|e| e.to_string());
+                if action == "install" {
+                    if let Ok(store) = SqliteStore::open(&self.data_dir) {
+                        h.catalog = imhotep_mcp::studio::catalog(&store)
+                    }
+                }
             }
 
             Auto => {
@@ -776,7 +945,32 @@ impl StudioApp {
             Go(i) => {
                 h.shared = None;
                 h.screen = i;
+                h.replay = None;
+                if i == 4 {
+                    h.timeline.clear();
+                    h.sample = None;
+                    match SqliteStore::open(&self.data_dir)
+                        .and_then(|s| s.history(&self.project_id))
+                    {
+                        Ok(mut list) => {
+                            list.reverse();
+                            h.timeline = list;
+                            h.inspect_revision(
+                                &self.data_dir,
+                                &self.project_id,
+                                h.timeline.len().saturating_sub(1),
+                            );
+                        }
+                        Err(e) => h.note = e.to_string(),
+                    }
+                }
                 if i == 3 {
+                    if let Ok(store) = SqliteStore::open(&self.data_dir) {
+                        h.catalog = imhotep_mcp::studio::catalog(&store);
+                        h.prefs = store
+                            .preferences(&self.project_id, None)
+                            .unwrap_or_default();
+                    }
                     h.agents = clients();
                     if !h.agents.contains(&h.agent) {
                         h.agent = h.agents.first().cloned().unwrap_or_default()
@@ -817,7 +1011,10 @@ impl StudioApp {
                     log.drain(..2);
                 }
             }
-            Address(s) => h.address = s,
+            Address(s) => {
+                h.shared = None;
+                h.address = s
+            }
             Type(s) => h.input = s,
             Point(p) => h.pos = p,
             Size(s) => h.size = s,
@@ -969,6 +1166,34 @@ impl StudioApp {
                     action("Estilos", "styles")
                 ]
                 .spacing(5),
+                row![
+                    pill(
+                        if h.favorites.contains(&h.address) {
+                            "Remover"
+                        } else {
+                            "Favoritar"
+                        },
+                        Favorite,
+                        p,
+                        false
+                    ),
+                    iced::widget::pick_list(h.favorites.as_slice(), None::<String>, |v| {
+                        Message::Hub(Visit(v))
+                    })
+                    .placeholder("Favoritos")
+                    .width(Length::Fill)
+                    .text_size(12),
+                    iced::widget::pick_list(
+                        h.history.as_slice(),
+                        None::<String>,
+                        |v| Message::Hub(Visit(v))
+                    )
+                    .placeholder("Recentes")
+                    .width(Length::Fill)
+                    .text_size(12),
+                    pill("Limpar", Forget, p, false)
+                ]
+                .spacing(4),
                 page,
                 row![
                     action("Subir", "up"),
@@ -1016,6 +1241,7 @@ impl StudioApp {
             text("Imhotep").size(23).color(p.text_primary),
             space::horizontal(),
             pill("Canvases", Go(1), p, h.screen == 1),
+            pill("Histórico", Go(4), p, h.screen == 4),
             pill("Navegador", Go(2), p, h.screen == 2),
             pill("Agentes e skills", Go(3), p, h.screen == 3),
             pill("Voltar ao editor", Go(0), p, false)
@@ -1023,6 +1249,53 @@ impl StudioApp {
         .spacing(8)
         .align_y(Alignment::Center);
         let body: Element<Message> = match h.screen {
+            4 => {
+                let mut list = column![text("Versões").size(20)].spacing(6);
+                for (i, item) in h.timeline.iter().enumerate().rev() {
+                    list = list.push(pill(
+                        &format!(
+                            "r{} · {}",
+                            item.revision,
+                            item.author.chars().take(16).collect::<String>()
+                        ),
+                        InspectRevision(i),
+                        p,
+                        i == h.moment,
+                    ));
+                }
+                let mut viewer = column![
+                    row![
+                        pill(
+                            if h.replay.is_some() {
+                                "Pausar"
+                            } else {
+                                "Reproduzir"
+                            },
+                            Replay,
+                            p,
+                            true
+                        ),
+                        pill("Criar proposta desta versão", ForkRevision, p, false)
+                    ]
+                    .spacing(8),
+                    text(&h.note).size(14)
+                ]
+                .spacing(14)
+                .width(Length::Fill);
+                if let Some(img) = &h.sample {
+                    viewer = viewer.push(
+                        image(img.clone())
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .content_fit(iced::ContentFit::Contain),
+                    );
+                }
+                row![scrollable(list).width(215), viewer]
+                    .spacing(22)
+                    .height(Length::Fill)
+                    .into()
+            }
+
             3 => {
                 let mut items=column![text("Ponte com agentes").size(30),text(&h.client).color(p.accent),text("Conecte uma vez e reinicie o cliente. Use o mesmo diretório de dados nas sessões locais.").size(14)].spacing(15);
                 items = items
@@ -1048,36 +1321,49 @@ impl StudioApp {
                     )
                     .push(
                         row![
-                            text_input("Caminho da extensão JSON ou ID do modelo", &h.file)
-                                .on_input(|s| Message::Hub(File(s)))
-                                .padding(8),
+                            text_input(
+                                "Arquivo JSON, link permanente do GitHub ou ID do modelo",
+                                &h.file
+                            )
+                            .on_input(|s| Message::Hub(File(s)))
+                            .padding(8),
                             pill("Instalar", Utility("install"), p, true),
                             pill("Usar modelo", Utility("template"), p, false),
                             pill("Gerar DESIGN.md", Utility("design"), p, false)
                         ]
                         .spacing(6),
                     );
+                items = items.push(
+                    row![
+                        text_input("Preferências deste projeto", &h.prefs)
+                            .on_input(|s| Message::Hub(Preferences(s)))
+                            .padding(8),
+                        pill("Salvar preferências", Utility("prefs"), p, true)
+                    ]
+                    .spacing(6),
+                );
+                for (id, scope, enabled) in &h.catalog {
+                    items = items.push(
+                        row![
+                            text(format!("{id}  ·  {scope}")).size(14),
+                            space::horizontal(),
+                            pill(
+                                if *enabled { "Desativar" } else { "Ativar" },
+                                TogglePlugin(id.clone(), !*enabled),
+                                p,
+                                false
+                            )
+                        ]
+                        .align_y(Alignment::Center),
+                    );
+                }
                 for agent in &h.agents {
-                    let a = if agent == "opencode" {
-                        let args = command_args(&self.data_dir);
-                        Copy(json!({"mcp":{"imhotep":{"type":"local","command":args,"enabled":true}}}).to_string())
-                    } else {
-                        Connect(agent.clone())
-                    };
+                    let a = Connect(agent.clone());
                     items = items.push(
                         row![
                             text(format!("{}   •   disponível no PATH", agent)).size(15),
                             space::horizontal(),
-                            pill(
-                                if agent == "opencode" {
-                                    "Copiar configuração"
-                                } else {
-                                    "Registrar MCP"
-                                },
-                                a,
-                                p,
-                                true
-                            )
+                            pill("Registrar MCP", a, p, true)
                         ]
                         .align_y(Alignment::Center),
                     );
@@ -1140,6 +1426,7 @@ impl StudioApp {
                             .on_press(Message::NewProject)
                     ]
                     .align_y(Alignment::Center),
+                    row![pill("1 · Conectar agente",Go(3),p,false),pill("2 · Buscar referências",Go(2),p,false),pill("3 · Editar canvas atual",Go(0),p,true)].spacing(8),
                     text("Arraste um arquivo HTML, FIG, JAM, SVG, PEN ou Imhotep para abrir um novo projeto.").size(13),
                     text(self.status.clone()).size(12).color(p.text_muted),
                     text(format!(
@@ -1158,10 +1445,9 @@ impl StudioApp {
                         let selected = proj.id == self.project_id;
                         let title = proj.name.chars().take(42).collect::<String>();
                         let preview: Element<Message> = match h.previews.get(&proj.id) {
-                            Some((_, handle)) => iced::widget::svg(handle.clone())
-                                .width(Length::Fill)
-                                .height(128)
-                                .into(),
+                            Some((_, handle)) => {
+                                image(handle.clone()).width(Length::Fill).height(128).into()
+                            }
                             None => space::vertical().height(128).into(),
                         };
                         let card = column![
@@ -1376,4 +1662,91 @@ pub(super) fn check_update(data: PathBuf) -> Task<Message> {
         },
         |s| Message::Hub(Checked(s)),
     )
+}
+
+fn register_opencode(data: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    let home = env::var_os("USERPROFILE")
+        .or_else(|| env::var_os("HOME"))
+        .ok_or("Pasta pessoal indisponível")?;
+    let dir = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(home).join(".config"))
+        .join("opencode");
+
+    if dir.join("opencode.jsonc").exists() || env::var_os("OPENCODE_CONFIG").is_some() {
+        return Err("Configuração personalizada preservada. Adicione o MCP manualmente.".into());
+    }
+    configure_opencode(&dir, data)
+}
+fn configure_opencode(dir: &Path, data: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    use std::io::Write;
+    let file = dir.join("opencode.json");
+    fs::create_dir_all(dir)?;
+    let raw = match fs::read(&file) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let mut config: Value = if let Some(b) = &raw {
+        serde_json::from_slice(b)?
+    } else {
+        json!({})
+    };
+    let servers = config
+        .as_object_mut()
+        .ok_or("Configuração inválida")?
+        .entry("mcp")
+        .or_insert(json!({}))
+        .as_object_mut()
+        .ok_or("Campo mcp inválido")?;
+    let entry = json!({"type":"local","command":command_args(data),"enabled":true});
+    if let Some(v) = servers.get("imhotep") {
+        return Ok(if v == &entry {
+            "OpenCode já configurado"
+        } else {
+            "Configuração existente preservada"
+        }
+        .into());
+    }
+    servers.insert("imhotep".into(), entry);
+    let temp = dir.join(format!("{}.tmp", new_id()));
+    let mut output = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temp)?;
+    if let Some(b) = raw {
+        let meta = fs::symlink_metadata(&file)?;
+        if !meta.is_file() || fs::read(&file)? != b {
+            return Err("Arquivo alterado ou não regular".into());
+        }
+        output.set_permissions(meta.permissions())?;
+        fs::copy(&file, dir.join(format!("opencode.{}.bak", new_id())))?;
+    } else if file.exists() {
+        return Err("Configuração alterada".into());
+    }
+    output.write_all(&serde_json::to_vec_pretty(&config)?)?;
+    output.sync_all()?;
+    drop(output);
+    fs::rename(temp, file)?;
+    Ok("OpenCode configurado. Reabra a sessão.".into())
+}
+
+#[test]
+fn opencode_preserves_other_servers_and_does_not_replace_an_existing_bridge() {
+    let dir = env::temp_dir().join(new_id());
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("opencode.json");
+    let previous = json!({"mcp":{"local":{"enabled":true}},"theme":"dark"});
+    fs::write(&path, previous.to_string()).unwrap();
+    configure_opencode(&dir, &dir).unwrap();
+    let config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(config["mcp"]["local"], previous["mcp"]["local"]);
+    assert_eq!(config["theme"], "dark");
+    assert_eq!(config["mcp"]["imhotep"]["command"][3], "mcp");
+    configure_opencode(&dir, &dir.join("other")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
+        config
+    );
+    fs::remove_dir_all(dir).unwrap();
 }

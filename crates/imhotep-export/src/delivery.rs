@@ -11,6 +11,7 @@ impl CodeFormat {
             "vue" => Self::Vue,
             "svelte" => Self::Svelte,
             "flutter" => Self::Flutter,
+            "swiftui" => Self::SwiftUI,
             "react-native" => Self::ReactNative,
             "tokens" => Self::Tokens,
             "prototype" => Self::Prototype,
@@ -27,6 +28,15 @@ pub fn generate(doc: &Document, root: Option<&Node>, format: CodeFormat) -> Expo
         return Ok(serde_json::to_string_pretty(&tokens)?);
     }
     let id = root.map(|n| n.id.as_str());
+    if format == CodeFormat::SwiftUI {
+        let bytes = crate::render_png(doc, id)?;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let mut source = include_str!("reference.swift").replace("__DATA__", &b64);
+        let label = base64::engine::general_purpose::STANDARD
+            .encode(root.map(|n| n.name.as_str()).unwrap_or(&doc.name));
+        source = source.replace("__LABEL__", &label);
+        return Ok(source);
+    }
     if format == CodeFormat::Prototype {
         let frames: Vec<_> = doc
             .nodes
@@ -42,7 +52,14 @@ pub fn generate(doc: &Document, root: Option<&Node>, format: CodeFormat) -> Expo
             })
             .map(|n| json!([n.id, render_svg_body(doc, Some(&n.id))]))
             .collect();
-        let data = json!({"frames":frames,"start":id,"links":doc.interactions,"names":doc.nodes.iter().map(|n|(&n.id,&n.name)).collect::<Vec<_>>()});
+        let controls=doc.nodes.iter().filter(|n|n.semantic_tag.as_deref()==Some("input")||n.semantic_tag.as_deref()==Some("button")).map(|n|{
+ let props=n.semantic.as_ref().map(|s|&s.props);
+ let get=|key:&str|props.and_then(|p|p.get(key)).and_then(|v|v.as_str());
+ let hint=doc.children_of(&n.id).into_iter().find(|c|c.slot_name.as_deref()==Some("placeholder"));
+ let placeholder=get("placeholder").or_else(||hint.and_then(|c|c.text.as_deref())).unwrap_or("");
+ json!([n.id,{"tag":n.semantic_tag,"width":n.width,"height":n.height,"placeholder":placeholder,"label":get("aria-label").unwrap_or(&n.name),"type":get("type"),"disabled":props.and_then(|p|p.get("disabled")).and_then(|x|x.as_bool()).unwrap_or(false)}])
+ }).collect::<Vec<_>>();
+        let data = json!({"controls":controls,"frames":frames,"start":id,"links":doc.interactions,"names":doc.nodes.iter().map(|n|(&n.id,&n.name)).collect::<Vec<_>>()});
         return Ok(include_str!("prototype.html").replace(
             "__IMHOTEP_DATA__",
             &data.to_string().replace('<', "\\u003c"),

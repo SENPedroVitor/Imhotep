@@ -54,6 +54,9 @@ const permissions = (write) =>
       ? [
           "create_project",
           "design_memory",
+          "studio_review",
+          "design_branch",
+          "layout_grid",
           "apply_extension",
           "frame_claim",
           "browser_view",

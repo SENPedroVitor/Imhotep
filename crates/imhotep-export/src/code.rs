@@ -15,6 +15,7 @@ pub enum CodeFormat {
     Flutter,
     #[serde(rename = "react-native")]
     ReactNative,
+    SwiftUI,
     Tokens,
     Prototype,
 }
@@ -190,6 +191,7 @@ pub fn export_code(
         CodeFormat::Vue
         | CodeFormat::Svelte
         | CodeFormat::Flutter
+        | CodeFormat::SwiftUI
         | CodeFormat::ReactNative
         | CodeFormat::Tokens
         | CodeFormat::Prototype => crate::delivery::generate(doc, root, format),

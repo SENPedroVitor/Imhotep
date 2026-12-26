@@ -1400,6 +1400,7 @@ impl StudioApp {
                                 "svelte" => "Design.svelte",
                                 "flutter" => "design.dart",
                                 "react-native" => "DesignNative.tsx",
+                                "swiftui" => "DesignReference.swift",
                                 _ => "tokens.json",
                             };
                             let path = out_dir.join(name);
@@ -4038,6 +4039,11 @@ impl StudioApp {
                     }
                     col = col.push(row)
                 }
+                col = col.push(
+                    button(text("SwiftUI · referência PNG").size(12))
+                        .style(pill_button_style(p, false))
+                        .on_press(Message::ExportAsset("swiftui")),
+                );
                 if let Some(n) = self.primary_selected() {
                     col = col
                         .push(text("CSS").size(11.5).color(p.text_primary))

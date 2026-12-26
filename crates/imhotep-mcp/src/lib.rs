@@ -4,6 +4,7 @@ mod design;
 mod live;
 pub mod studio;
 mod workbench;
+mod workflow;
 pub use design::{harness, import_source, verify_react};
 pub fn index_project(dir: &Path) -> Result<Value, String> {
     design::invoke(
@@ -60,10 +61,11 @@ fn publish(store: &SqliteStore, kind: &str, value: Value) -> Result<String, Stri
 pub fn tool_definitions() -> Value {
     let [draw, compare] = design::tools();
     let [active, live_draw] = live::tools();
+    let [qa, branch, grid] = workflow::definitions();
     let [review, repair, vector, copy] = workbench::tools();
     let [collab_state, collab_merge] = collaboration::tools();
     json!([
-        review,repair,vector,copy,active, live_draw, draw, compare, collab_state, collab_merge,
+        qa,branch,grid,review,repair,vector,copy,active, live_draw, draw, compare, collab_state, collab_merge,
         {"name":"verify_react","description":"Export a root frame to React, open it in isolated Chromium and compare RGBA pixels to the native PNG. Test optional tablet/mobile widths. repair defaults true and tries baseline corrections accepted only when pixel count improves with no regression across sizes. Set includeCode=true for the verified TSX. Does not mutate the canvas.","inputSchema":{"type":"object","required":["projectId","frameId"],"properties":{"projectId":{"type":"string"},"frameId":{"type":"string"},"widths":{"type":"array","maxItems":3,"items":{"type":"integer","minimum":240,"maximum":4096}},"repair":{"type":"boolean"},"includeCode":{"type":"boolean"}}}},
         {"name":"design_skills","description":"Leia antes de trabalhar no Imhotep. Skills de design, referências, generate-icons e revisão.","inputSchema":{"type":"object","properties":{}}},
         {"name":"agent_cursor","description":"Mostra sua posição em uma camada do canvas ativo por alguns segundos.","inputSchema":{"type":"object","properties":{"projectId":{"type":"string"},"nodeId":{"type":"string"},"author":{"type":"string"}},"required":["projectId","nodeId","author"]}},
@@ -215,7 +217,7 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "projectId": { "type": "string" },
-                    "format": { "type": "string", "enum": ["html", "react", "tailwind","flutter","react-native","vue","svelte","tokens","prototype"] },
+                    "format": { "type": "string", "enum": ["html", "react", "tailwind","flutter","react-native","swiftui","vue","svelte","tokens","prototype"] },
                     "frameId": { "type": "string" }
                 },
                 "required": ["projectId", "format"],
@@ -449,6 +451,7 @@ fn call_tool(store: &SqliteStore, name: &str, args: &Value) -> Result<Value, Str
         "collab_merge" => collaboration::run(store, args, true),
         "design_jsx" => design::draw(store, args),
         "compare_frames" => design::compare(store, args),
+        "studio_review" | "design_branch" | "layout_grid" => workflow::run(store, name, args),
         "design_memory" | "frame_claim" | "apply_extension" => studio::run(store, name, args),
         "design_skills" => ok_json(&SKILLS),
         "agent_cursor" => {

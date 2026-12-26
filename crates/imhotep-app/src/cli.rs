@@ -87,7 +87,7 @@ pub enum CliAction {
         #[arg(short, long)]
         out: PathBuf,
     },
-    /// Exporta código (html, react, tailwind, flutter, react-native, vue, svelte, tokens, prototype)
+    /// Exporta código (html, react, tailwind, flutter, react-native, swiftui, vue, svelte, tokens, prototype)
     Export {
         project_id: String,
         #[arg(long, default_value = "react")]

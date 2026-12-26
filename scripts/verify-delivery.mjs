@@ -66,6 +66,17 @@ try {
       {
         type: "create_node",
         node: {
+          ...create("customer", 20).node,
+          semanticTag: "input",
+          parentId: "start",
+          y: 20,
+          width: 160,
+          height: 48,
+        },
+      },
+      {
+        type: "create_node",
+        node: {
           ...create("masked", 24).node,
           parentId: "end",
           y: 300,
@@ -145,6 +156,57 @@ try {
       },
     ],
   });
+  const review = call("studio_review", {
+    projectId: project.id,
+    frameId: "end",
+    widths: [320],
+    target: 85,
+  });
+  assert.equal(review.after.length, 2);
+  assert.equal(review.applied, false);
+  assert.equal(
+    review.targetMet,
+    review.react.after.every((r) => r.exactPercent >= 85),
+  );
+  const fork = call("design_branch", { action: "fork", projectId: project.id });
+  const grid = {
+    nodeIds: ["start", "end"],
+    columns: 2,
+    gap: 80,
+    projectId: fork.branchId,
+  };
+  assert.equal(call("layout_grid", grid).operations[1].changes.x, 440);
+  const edit = (projectId, baseRevision, id, y) =>
+    call("apply_patch", {
+      projectId,
+      baseRevision,
+      author: "QA",
+      operationId: "test" + baseRevision,
+      operations: [{ type: "update_node", id, changes: { y } }],
+    });
+  edit(fork.branchId, 0, "end", 25);
+  const diff = call("design_branch", { ...fork, action: "preview" });
+  assert.deepEqual(diff.changes, ["end"]);
+  const merged = call("design_branch", { ...fork, ...diff, action: "merge" });
+  assert.notEqual(merged.projectId, project.id);
+  edit(project.id, fork.revision, "end", 30);
+  assert.deepEqual(
+    call("design_branch", { ...fork, action: "preview" }).conflicts,
+    ["end"],
+  );
+  assert.throws(() =>
+    call("design_branch", { ...fork, ...diff, action: "merge" }),
+  );
+  const swift = run([
+    "cli",
+    "export",
+    project.id,
+    "--format",
+    "swiftui",
+    "--frame-id",
+    "end",
+  ]);
+  assert(swift.includes("DesignReference") && swift.includes("iVBOR"));
   const measured = call("verify_react", {
     projectId: project.id,
     frameId: "end",
@@ -167,10 +229,12 @@ try {
       new Response(html, { headers: { "content-type": "text/html" } }),
   });
   await tab.handle({ cmd: "go", url: server.url.href, w: 800, h: 720 });
+  await tab.page.locator("input").fill("Cont Santos", { timeout: 3000 });
   await tab.page.locator('[data-node-id="start"]').click({ timeout: 3000 });
   assert.equal(await tab.page.locator("#title").textContent(), "end");
   await tab.page.locator("#back").click({ timeout: 3000 });
   assert.equal(await tab.page.locator("#title").textContent(), "start");
+  assert.equal(await tab.page.locator("input").inputValue(), "Cont Santos");
   console.log("Navegação do protótipo no Chromium OK");
   const jsx = run([
     "cli",

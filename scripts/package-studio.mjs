@@ -77,6 +77,7 @@ const tools = await Bun.build({
     "scripts/harness.ts",
     "scripts/sync-components.ts",
     "scripts/project-index.ts",
+    "scripts/github-extension.ts",
   ],
   target: "node",
   format: "esm",
