@@ -41,6 +41,7 @@ for (const name of [
   ".agents/plugins",
   "examples/vinyl-sundays.imhotep",
   "examples/studio-ink.json",
+  "examples/move-right.json",
   "desktop/BUN-LICENSE.md",
   "public/fonts/Inter-LICENSE.txt",
   "public/fonts/JetBrainsMono-LICENSE.txt",

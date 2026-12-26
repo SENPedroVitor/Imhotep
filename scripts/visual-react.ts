@@ -67,7 +67,7 @@ try {
         timeout: 6000,
       });
       const report = await page.evaluate(
-        async ({ native, shot, width, height, plan }) => {
+        async ({ native, shot, width, height, plan, boxes }) => {
           async function pixels(data: string) {
             const img = new Image();
             img.src = "data:image/png;base64," + data;
@@ -128,6 +128,8 @@ try {
           });
           const heatmap = heat.toDataURL();
           const issues = [];
+          const geometry = [];
+          const expected = new Map<string, number[]>(boxes ?? []);
           let allowance = 5000000;
           for (const el of document.querySelectorAll<HTMLElement>(
             "[data-node-id]",
@@ -140,9 +142,23 @@ try {
               y1 = Math.min(height, Math.ceil(box.bottom));
             if (x1 <= x0 || y1 <= y0 || el.querySelector("[data-node-id]"))
               continue;
+            const goal = expected.get(el.dataset.nodeId!);
+            if (
+              goal &&
+              style.transform === "none" &&
+              !el.hasAttribute("data-ih-text") &&
+              geometry.length < 64
+            ) {
+              const diff = [box.left, box.top, box.width, box.height].map(
+                (v, i) => Math.round((goal[i] - v) * 100) / 100,
+              );
+              if (diff.some((v) => Math.abs(v) >= 0.5))
+                geometry.push({ id: el.dataset.nodeId, diff });
+            }
             allowance -= (x1 - x0) * (y1 - y0);
             if (allowance < 0) break;
-            let pixels = 0,
+            let loss = 0,
+              pixels = 0,
               maxDelta = 0;
             for (let y = y0; y < y1; y++)
               for (let x = x0; x < x1; x++) {
@@ -151,6 +167,11 @@ try {
                     ...[0, 1, 2, 3].map((k) => Math.abs(a[i + k] - b[i + k])),
                   );
                 if (d) {
+                  loss +=
+                    Math.abs(a[i] - b[i]) +
+                    Math.abs(a[i + 1] - b[i + 1]) +
+                    Math.abs(a[i + 2] - b[i + 2]) +
+                    Math.abs(a[i + 3] - b[i + 3]);
                   pixels++;
                   maxDelta = Math.max(maxDelta, d);
                 }
@@ -159,6 +180,7 @@ try {
               issues.push({
                 id: el.dataset.nodeId,
                 pixels,
+                loss,
                 maxDelta,
                 kind: el.hasAttribute("data-ih-text")
                   ? "text"
@@ -219,6 +241,7 @@ try {
           const sizeMismatch =
             Math.abs(width - r.width) >= 1 || Math.abs(height - r.height) >= 1;
           return {
+            geometry,
             heatmap,
             issues: issues.slice(0, 24),
             offsets,
@@ -324,18 +347,41 @@ try {
     for (const css of [
       'letterSpacing:"-0.05px"',
       'letterSpacing:"0.05px"',
+      'textIndent:"-0.25px"',
+      'textIndent:"0.25px"',
+      'textIndent:"-0.5px"',
+      'textIndent:"0.5px"',
       'fontKerning:"none"',
     ]) {
       const base = output;
-      if (css.startsWith("letterSpacing") && base.includes("letterSpacing:"))
-        continue;
-      const candidate = base.replaceAll(
-        'data-ih-text="" style={{',
-        'data-ih-text="" style={{' + css + ", ",
-      );
+      if (base.includes(css.split(":")[0] + ":")) continue;
+      const inject = (ids?: Set<string>) =>
+        base.replace(
+          /data-node-id="([^"]+)" data-ih-text=""([^<>]*?) style=\{\{/g,
+          (match, id) => (!ids || ids.has(id) ? match + css + ", " : match),
+        );
+      let candidate = inject();
       if (candidate === base) continue;
       await mount(candidate);
-      const report = await measure();
+      let report = await measure();
+      const ids = new Set<string>();
+      for (const item of after.flatMap((r) => r.issues)) {
+        if (item.kind !== "text") continue;
+        let improves = false;
+        const safe = after.every((r, i) => {
+          const old = r.issues.find((q) => q.id === item.id),
+            next = report[i].issues.find((q) => q.id === item.id);
+          if (!old || !next) return !next;
+          if (next.pixels < old.pixels) improves = true;
+          return next.loss <= old.loss && next.pixels <= old.pixels;
+        });
+        if (safe && improves) ids.add(item.id);
+      }
+      if (ids.size) {
+        candidate = inject(ids);
+        await mount(candidate);
+        report = await measure();
+      }
       report.forEach((r) => delete r.offsets);
       const accepted =
         report.every(
@@ -353,7 +399,65 @@ try {
       if (accepted) {
         after = report;
         output = candidate;
-        correction = [...(correction ?? []), { css }];
+        correction = [
+          ...(correction ?? []),
+          { css, layers: ids.size ? [...ids] : "all" },
+        ];
+      }
+    }
+  }
+  if (repair && !before.some((r) => r.sizeMismatch)) {
+    const eligible = after[0].geometry.filter(
+      (g) =>
+        g.diff.every((v) => Math.abs(v) <= 8) &&
+        after.every((r) =>
+          r.geometry.some(
+            (q) => q.id === g.id && q.diff.every((v, j) => v === g.diff[j]),
+          ),
+        ),
+    );
+    for (const axis of ["position", "size"]) {
+      const patched = [];
+      const candidate = output.replace(
+        /data-node-id="([a-zA-Z0-9_-]+)"([^<>]*? style=\{\{)([^{}]*?)\}\}/g,
+        (whole, id, prefix, style) => {
+          const g = eligible.find((e) => e.id === id);
+          if (!g) return whole;
+          const [x, y, w, h] = g.diff;
+          let updated = style;
+          if (axis === "position" && (x || y) && !style.includes("translate:"))
+            updated = 'translate:"' + x + "px " + y + 'px", ' + style;
+          if (axis === "size")
+            updated = style.replace(
+              /\b(width|height):\s*([0-9.]+)(?=\s*[,} ]|$)/g,
+              (m, key, v) => {
+                const delta = key === "width" ? w : h;
+                return delta && Number(v) + delta > 0
+                  ? key + ":" + (Number(v) + delta)
+                  : m;
+              },
+            );
+          if (updated === style) return whole;
+          patched.push(g);
+          return 'data-node-id="' + id + '"' + prefix + updated + "}}";
+        },
+      );
+      if (candidate === output) continue;
+      await mount(candidate);
+      const report = await measure();
+      report.forEach((r) => delete r.offsets);
+      const accepted =
+        report.every(
+          (r, i) =>
+            !r.sizeMismatch &&
+            r.changed <= after[i].changed &&
+            r.error <= after[i].error,
+        ) && report.some((r, i) => r.changed < after[i].changed);
+      trials.push({ axis, accepted, changed: report.map((r) => r.changed) });
+      if (accepted) {
+        after = report;
+        output = candidate;
+        correction = [...(correction ?? []), { axis, patched }];
       }
     }
   }

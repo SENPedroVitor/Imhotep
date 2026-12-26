@@ -39,7 +39,12 @@ fn load(path: &Path) -> Result<Value, String> {
         )
         .map_err(|e| e.to_string())?;
     }
-    if v.get("template").is_none() && v.get("tokens").is_none() && v["skill"].as_str().is_none() {
+    if v.get("wasm").is_some() {
+        transform(&v, &[])?;
+    } else if v.get("template").is_none()
+        && v.get("tokens").is_none()
+        && v["skill"].as_str().is_none()
+    {
         return Err("Inclua skill, template ou tokens".into());
     }
     Ok(v)
@@ -122,6 +127,26 @@ pub fn run(store: &SqliteStore, name: &str, a: &Value) -> Result<Value, String> 
             .into_iter()
             .find(|v| v["id"] == a["extensionId"])
             .ok_or("Extensão ausente")?;
+        if plugin.get("wasm").is_some() {
+            let ids = a["nodeIds"]
+                .as_array()
+                .filter(|v| !v.is_empty() && v.len() <= 256)
+                .ok_or("Selecione de 1 a 256 nós")?;
+            let mut seen = std::collections::HashSet::new();
+            let mut nodes = vec![];
+            for key in ids {
+                let key = key.as_str().ok_or("ID inválido")?;
+                if !seen.insert(key) {
+                    return Err("ID duplicado".into());
+                }
+                nodes.push(rec.document.node(key).ok_or("Nó ausente")?);
+            }
+            let ops = transform(&plugin, &nodes)?;
+            if a["preview"] == true || ops.is_empty() {
+                return ok_json(&json!({"revision":rec.revision,"operations":ops}));
+            }
+            return mutate_ops(store, a, ops);
+        }
         let mut tokens = rec.document.tokens;
         for t in serde_json::from_value::<Vec<imhotep_core::Token>>(plugin["tokens"].clone())
             .map_err(|e| e.to_string())?
@@ -162,4 +187,74 @@ pub fn run(store: &SqliteStore, name: &str, a: &Value) -> Result<Value, String> 
             .map_err(|e| e.to_string())?;
     }
     ok_json(&json!(store.claims(id).map_err(|e| e.to_string())?))
+}
+
+// Numeric ABI only. No WASI, host functions, filesystem or project contents.
+fn transform(plugin: &Value, nodes: &[&imhotep_core::Node]) -> Result<Vec<Operation>, String> {
+    use base64::Engine as _;
+    use wasmi::{Config, Engine, Linker, Module, Store, StoreLimitsBuilder};
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(plugin["wasm"].as_str().ok_or("wasm base64")?)
+        .map_err(|e| e.to_string())?;
+    if raw.len() > 65536 {
+        return Err("Módulo maior que 64 KiB".into());
+    }
+    let engine = Engine::new(Config::default().consume_fuel(true));
+    let module = Module::new(&engine, &raw[..]).map_err(|e| e.to_string())?;
+    if module.imports().next().is_some() {
+        return Err("Imports não permitidos".into());
+    }
+    let mut store = Store::new(
+        &engine,
+        StoreLimitsBuilder::new()
+            .memories(1)
+            .memory_size(1048576)
+            .tables(1)
+            .table_elements(1024)
+            .build(),
+    );
+    store.limiter(|s| s);
+    store.set_fuel(500000).map_err(|e| e.to_string())?;
+    let instance = Linker::new(&engine)
+        .instantiate(&mut store, &module)
+        .map_err(|e| e.to_string())?
+        .ensure_no_start(&mut store)
+        .map_err(|e| e.to_string())?;
+    let f = instance
+        .get_typed_func::<(i32, i32, i32), i32>(&store, "transform")
+        .map_err(|e| e.to_string())?;
+    let mut ops = vec![];
+    for (index, n) in nodes.iter().enumerate() {
+        let mut changes = serde_json::Map::new();
+        for (axis, (key, value)) in [
+            ("x", n.x),
+            ("y", n.y),
+            ("width", n.width),
+            ("height", n.height),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if !value.is_finite() || value.abs() > 1e6 {
+                return Err("Fora do intervalo".into());
+            }
+            let input = (value * 1000.).round() as i32;
+            let out = f
+                .call(&mut store, (axis as i32, index as i32, input))
+                .map_err(|e| e.to_string())?;
+            if out.unsigned_abs() > 1000000000 || (axis >= 2 && out <= 0 && out != input) {
+                return Err("Geometria inválida".into());
+            }
+            if input != out {
+                changes.insert(key.into(), json!(out as f64 / 1000.));
+            }
+        }
+        if !changes.is_empty() {
+            ops.push(Operation::UpdateNode {
+                id: n.id.clone(),
+                changes,
+            });
+        }
+    }
+    Ok(ops)
 }

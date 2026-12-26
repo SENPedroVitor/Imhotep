@@ -102,6 +102,14 @@ try {
   writeFileSync(path, original);
   const sync = (...args) => run(["cli", "sync", projectId, path, ...args]);
   assert.equal(JSON.parse(sync()).changes[0].componentId, "dark");
+  writeFileSync(
+    path,
+    `import {Button as CTA} from "./ui";export const Card=()=> <CTA variant={"dark"} />`,
+  );
+  assert.equal(JSON.parse(sync()).changes[0].componentId, "dark");
+  sync("--write");
+  assert(readFileSync(path, "utf8").includes('variant={"light"}'));
+  writeFileSync(path, original);
   sync("--out", out);
   assert.equal(readFileSync(out, "utf8"), original.replace("dark", "light"));
   assert.equal(JSON.parse(sync("--diff"))[0].to, "light");
@@ -126,6 +134,28 @@ try {
     operationId: "ink",
     baseRevision: memory.revision,
   });
+  run([
+    "cli",
+    "install-extension",
+    join(process.cwd(), "examples/move-right.json"),
+  ]);
+  const move = {
+    projectId,
+    extensionId: "move-right",
+    author: "test",
+    operationId: "move",
+    baseRevision: call("design_memory", { projectId }).revision,
+    nodeIds: ["light"],
+  };
+  assert.equal(
+    call("apply_extension", { ...move, preview: true }).operations[0].changes.x,
+    8,
+  );
+  call("apply_extension", move);
+  assert.equal(
+    call("apply_extension", { ...move, preview: true }).operations[0].changes.x,
+    16,
+  );
   const claim = {
     projectId,
     frameId: "light",

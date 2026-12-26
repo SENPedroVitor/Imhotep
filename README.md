@@ -1,5 +1,11 @@
 # Imhotep
 
+## Studio 0.12
+
+[Guia da versão](docs/Studio-0.12.md) · [Downloads](https://github.com/SENPedroVitor/Imhotep/releases/latest)
+
+O verificador React compara a geometria das camadas. A sincronização TSX reconhece variantes compostas. Extensões WebAssembly podem transformar a geometria de nós selecionados pelo agente.
+
 ## Studio 0.11
 
 [Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia do Studio 0.11](docs/Studio-0.11.md)

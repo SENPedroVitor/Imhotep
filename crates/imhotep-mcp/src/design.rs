@@ -278,7 +278,18 @@ pub fn verify_react(
         }
         let png = render_png(d, Some(id)).map_err(|e| e.to_string())?;
         let dim = |i| u32::from_be_bytes(png[i..i + 4].try_into().unwrap());
-        cases.push(json!({"width":dim(16),"height":dim(20),"native":base64::engine::general_purpose::STANDARD.encode(png)}));
+        let boxes: Vec<_> = d
+            .nodes
+            .iter()
+            .filter(|n| n.visible)
+            .filter_map(|n| {
+                layout
+                    .get(&n.id)
+                    .map(|b| json!([n.id, [b.x - r.x, b.y - r.y, b.width, b.height]]))
+            })
+            .take(5000)
+            .collect();
+        cases.push(json!({"boxes":boxes,"width":dim(16),"height":dim(20),"native":base64::engine::general_purpose::STANDARD.encode(png)}));
     }
     let code = export_code(doc, CodeFormat::React, Some(id)).map_err(|e| e.to_string())?;
     if code.len() > 8_000_000 {
