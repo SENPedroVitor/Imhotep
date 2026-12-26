@@ -23,6 +23,9 @@ struct Args {
     /// Arquivo a importar ao abrir o editor
     #[arg(long,num_args=0..=1)]
     open: Option<PathBuf>,
+    /// Abra uma referência HTTP(S) no painel WebView privado.
+    #[arg(long, conflicts_with = "open")]
+    web: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -152,7 +155,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     eprintln!("Falha no backup de início: {e}");
                 }
             }
-            ui::run_studio(data_dir, args.open)?;
+            ui::run_studio(data_dir, args.open, args.web)?;
         }
     }
 

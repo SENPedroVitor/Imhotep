@@ -32,6 +32,7 @@ Version: $version
 Architecture: amd64
 Maintainer: Imhotep <https://github.com/SENPedroVitor/Imhotep>
 Depends: libc6 (>= 2.35), libxkbcommon0, libxkbcommon-x11-0, libx11-6
+Recommends: python3-gi, gir1.2-webkit2-4.1
 Description: Imhotep native canvas and MCP server
 CONTROL
 dpkg-deb -Zgzip -z3 --root-owner-group --build "$root" imhotep-linux-x64.deb

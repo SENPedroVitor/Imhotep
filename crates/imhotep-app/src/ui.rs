@@ -180,6 +180,8 @@ enum AlignAxis {
 mod hub;
 #[path = "presence.rs"]
 mod presence;
+#[path = "webview.rs"]
+mod webview;
 struct StudioApp {
     hub: hub::Hub,
     presence: presence::Presence,
@@ -245,10 +247,13 @@ struct StudioApp {
     status: String,
 }
 
-pub fn run_studio(data_dir: PathBuf, open: Option<PathBuf>) -> iced::Result {
+pub fn run_studio(data_dir: PathBuf, open: Option<PathBuf>, web: Option<String>) -> iced::Result {
     iced::application(
         move || {
-            let (app, start) = StudioApp::new(data_dir.clone());
+            let (mut app, start) = StudioApp::new(data_dir.clone());
+            if let Some(url) = web.clone() {
+                app.hub.launch_web(url);
+            }
             let task = if let Some(file) = open.clone() {
                 Task::batch([start, Task::done(Message::ImportFile(file))])
             } else {
@@ -519,6 +524,15 @@ impl StudioApp {
     }
 
     fn update(&mut self, msg: Message) -> Task<Message> {
+        let main = self.update_message(msg);
+        if self.hub.native {
+            Task::batch([main, self.hub.ensure_native()])
+        } else {
+            main
+        }
+    }
+
+    fn update_message(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::Hub(m) => return self.hub_event(m),
             Message::Canvas(ev) => self.handle_canvas_event(ev),

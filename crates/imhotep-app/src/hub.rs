@@ -14,6 +14,10 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub(super) enum HubMsg {
+    Native(bool),
+    NativeSize(iced::Size),
+    Navigate(&'static str),
+    NativeResult(u64, Result<(), String>),
     OpenExports,
     Replay,
     InspectRevision(usize),
@@ -66,6 +70,12 @@ pub(super) struct Hub {
     update_status: String,
     updates: bool,
     pub screen: u8,
+    pub native: bool,
+    native_epoch: u64,
+    native_area: iced::Size,
+    native_check: Instant,
+    native_open: bool,
+    native_start: bool,
     previews: HashMap<String, (i64, image::Handle)>,
     pub cursors: HashMap<String, (f64, f64, f64, f64, Instant)>,
     timeline: Vec<imhotep_storage::RevisionEntry>,
@@ -334,6 +344,12 @@ impl Hub {
             update_status: String::new(),
             updates: data.join("auto-download").is_file(),
             screen: 1,
+            native: false,
+            native_epoch: 0,
+            native_area: iced::Size::ZERO,
+            native_check: Instant::now(),
+            native_open: false,
+            native_start: false,
             session: new_id(),
             previews: HashMap::new(),
             timeline: vec![],
@@ -376,6 +392,35 @@ impl Hub {
             cursors: HashMap::new(),
             skill: 0,
         }
+    }
+    pub(super) fn launch_web(&mut self, url: String) {
+        self.native = true;
+        self.native_start = true;
+        self.screen = 2;
+        self.address = url;
+        self.native_epoch += 1;
+    }
+    pub(super) fn request(&self, action: &'static str) -> Task<Message> {
+        super::webview::Request {
+            generation: self.native_epoch,
+            area: self.native_area,
+            action,
+            url: self.address.trim().into(),
+        }
+        .task()
+    }
+    pub(super) fn ensure_native(&mut self) -> Task<Message> {
+        if self.native && self.screen != 2 {
+            self.native = false;
+            self.native_open = false;
+            self.native_epoch += 1;
+            return self.request("close");
+        }
+        if self.native_open && self.native_check.elapsed().as_millis() >= 800 {
+            self.native_check = Instant::now();
+            return self.request("check");
+        }
+        Task::none()
     }
     fn queue(&mut self, mut msg: Value) {
         msg["slot"] = self.slot.into();
@@ -693,6 +738,12 @@ impl StudioApp {
                         h.queue(json!({"cmd":v["action"],"x":v["x"],"y":v["y"],"dy":v["dy"],"id":id,"shared":true}));
                     }
                 }
+                "pins" if h.native => {
+                    let _ = fs::write(
+                        dir.join(format!("reply-{id}.json")),
+                        json!({"error":"Use o modo Captura para pesquisa por agente."}).to_string(),
+                    );
+                }
                 "pins" => {
                     h.shared = None;
                     h.screen = 2;
@@ -711,6 +762,68 @@ impl StudioApp {
     pub(super) fn hub_event(&mut self, msg: HubMsg) -> Task<Message> {
         let h = &mut self.hub;
         match msg {
+            Native(on) => {
+                if h.busy {
+                    return Task::none();
+                }
+                h.native = on;
+                h.shared = None;
+                h.native_epoch += 1;
+                h.native_open = false;
+                h.native_area = iced::Size::ZERO;
+                h.note.clear();
+                h.picking = false;
+                h.pressed = None;
+                if !on {
+                    return h.request("close");
+                }
+            }
+            NativeSize(size) => {
+                h.native_area = size;
+                if h.native && h.native_start {
+                    h.native_start = false;
+                    return self.hub_event(Navigate("go"));
+                }
+                if h.native && h.native_open {
+                    return h.request("resize");
+                }
+            }
+            Navigate(action) if h.native => {
+                if action == "go" {
+                    let mut url = h.address.trim().to_owned();
+                    if !url.contains("://") {
+                        url = format!("https://{url}")
+                    }
+                    if url.len() > 4096
+                        || url.chars().any(char::is_whitespace)
+                        || !(url.starts_with("https://") || url.starts_with("http://"))
+                        || url
+                            .split('/')
+                            .nth(2)
+                            .is_none_or(|v| v.is_empty() || v.contains('@'))
+                    {
+                        h.note = "Informe uma URL HTTP ou HTTPS sem credenciais".into();
+                        return Task::none();
+                    }
+                    h.address = url;
+                    h.native_open = true;
+                    h.note.clear();
+                }
+                if h.native_open {
+                    return h.request(action);
+                }
+            }
+            Navigate(_) => {}
+            NativeResult(epoch, result) => {
+                if h.native_epoch == epoch && h.native {
+                    if let Err(e) = result {
+                        h.note = e;
+                        h.native_open = false;
+                        h.native_epoch += 1;
+                        return h.request("close");
+                    }
+                }
+            }
             OpenExports => {
                 let dir = self.data_dir.join("exports");
                 let result = fs::create_dir_all(&dir).and_then(|_| {
@@ -1113,6 +1226,65 @@ fn pill(label: &str, msg: HubMsg, p: Palette, active: bool) -> Element<'static, 
 impl StudioApp {
     pub(super) fn browser_panel(&self, p: Palette) -> Element<'_, Message> {
         let h = &self.hub;
+        if h.native {
+            let area = sensor(
+                container(
+                    text(if h.native_open {
+                        "Abrindo…"
+                    } else {
+                        "Digite a URL e clique em Abrir."
+                    })
+                    .size(14),
+                )
+                .center(Length::Fill),
+            )
+            .on_show(|size| Message::Hub(NativeSize(size)))
+            .on_resize(|size| Message::Hub(NativeSize(size)));
+            return container(
+                column![
+                    row![
+                        text("WebView").size(16),
+                        space::horizontal(),
+                        pill("Captura", Native(false), p, false),
+                        pill("Fechar", Go(0), p, false)
+                    ]
+                    .align_y(Alignment::Center),
+                    row![
+                        text_input("https://", &h.address)
+                            .on_input(|s| Message::Hub(Address(s)))
+                            .on_submit(Message::Hub(Navigate("go")))
+                            .size(13)
+                            .padding(8),
+                        pill("Abrir", Navigate("go"), p, true)
+                    ]
+                    .spacing(4),
+                    row![
+                        pill("Voltar", Navigate("back"), p, false),
+                        pill("Avançar", Navigate("next"), p, false),
+                        pill("Recarregar", Navigate("reload"), p, false)
+                    ]
+                    .spacing(5),
+                    text(if h.note.is_empty() {
+                        "Sessão privada · use Captura para compartilhar com a IA."
+                    } else {
+                        &h.note
+                    })
+                    .size(12)
+                    .color(p.text_secondary),
+                    area
+                ]
+                .spacing(8)
+                .height(Length::Fill),
+            )
+            .width(424)
+            .height(Length::Fill)
+            .padding(12)
+            .style(move |_| container::Style {
+                background: Some(p.bg_panel.into()),
+                ..Default::default()
+            })
+            .into();
+        }
         let page: Element<Message> = if let Some(img) = &h.image {
             sensor(
                 mouse_area(
@@ -1151,6 +1323,7 @@ impl StudioApp {
                 row![
                     text("Navegador").size(16),
                     space::horizontal(),
+                    pill("WebView", Native(true), p, false),
                     pill("Fechar", Go(0), p, false)
                 ]
                 .align_y(Alignment::Center),
