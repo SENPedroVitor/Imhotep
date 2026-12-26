@@ -1,5 +1,11 @@
 # Imhotep
 
+## Studio 0.14
+
+[Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia de entrega e testes da 1.0](docs/Studio-0.14.md)
+
+No Kendrick, escolha **Entregar React** e descreva a tela. O cliente conectado pode chamar deliver_screen para desenhar no canvas ativo e exportar a revisão com relatório visual. Abra **Entregas** na tela inicial. O painel Dev também oferece cinco formatos de camadas editáveis.
+
 ## Studio 0.13
 
 [Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia e checklist das dez frentes](docs/Studio-0.13.md)

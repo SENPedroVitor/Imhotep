@@ -14,6 +14,30 @@ const run = (...args) =>
   });
 try {
   const { id } = JSON.parse(run("import", "examples/fiscal/notas.imhotep"));
+  for (const [target, primitive] of [
+    ["vue", "<span"],
+    ["svelte", "<span"],
+    ["flutter", "Text("],
+    ["react-native", "<Text"],
+    ["swiftui", "Text(verbatim:"],
+  ]) {
+    const src = run(
+      "export",
+      id,
+      "--format",
+      target + "-layers",
+      "--frame-id",
+      "fiscal",
+    );
+    assert(
+      src.includes("ContSantos") && src.includes(primitive),
+      target + " sem texto editável",
+    );
+    if (target === "react-native")
+      assert(
+        new Bun.Transpiler({ loader: "tsx" }).transformSync(src).length > 0,
+      );
+  }
   const fiscal = JSON.parse(
     execFileSync(process.env.IMHOTEP_BIN, ["--data-dir", dir, "mcp"], {
       input:

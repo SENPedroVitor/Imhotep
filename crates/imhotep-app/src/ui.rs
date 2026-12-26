@@ -1401,6 +1401,11 @@ impl StudioApp {
                                 "flutter" => "design.dart",
                                 "react-native" => "DesignNative.tsx",
                                 "swiftui" => "DesignReference.swift",
+                                "swiftui-layers" => "Design.swift",
+                                "vue-layers" => "Layers.vue",
+                                "svelte-layers" => "Layers.svelte",
+                                "flutter-layers" => "layers.dart",
+                                "react-native-layers" => "Layers.tsx",
                                 _ => "tokens.json",
                             };
                             let path = out_dir.join(name);
@@ -4020,6 +4025,32 @@ impl StudioApp {
                 if let Some(report) = &self.react_report {
                     col = col.push(text(report).size(12));
                 }
+                col = col.push(
+                    button(text("Abrir pasta de entregas").size(12))
+                        .style(pill_button_style(p, false))
+                        .on_press(Message::Hub(hub::HubMsg::OpenExports)),
+                );
+                col = col.push(text("Camadas editáveis · tamanho fixo").size(12));
+                for items in [
+                    vec![
+                        ("Vue", "vue-layers"),
+                        ("Svelte", "svelte-layers"),
+                        ("RN", "react-native-layers"),
+                    ],
+                    vec![("SwiftUI", "swiftui-layers"), ("Flutter", "flutter-layers")],
+                ] {
+                    let mut tools = Row::new().spacing(4);
+                    for (label, key) in items {
+                        tools = tools.push(
+                            button(text(label).size(12))
+                                .padding([5, 9])
+                                .style(pill_button_style(p, false))
+                                .on_press(Message::ExportAsset(key)),
+                        );
+                    }
+                    col = col.push(tools);
+                }
+                col = col.push(text("Referências e recursos").size(12));
                 for items in [
                     [("Vue", "vue"), ("Svelte", "svelte"), ("Tokens", "tokens")],
                     [

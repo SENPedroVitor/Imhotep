@@ -40,7 +40,7 @@ async function rpc(method, params) {
     return reply.result;
   }
 }
-const timer = setTimeout(() => child.stdin.end(), 25000);
+const timer = setTimeout(() => child.stdin.end(), 125000);
 try {
   await rpc("initialize", {
     clientInfo: { name: "imhotep_test", version: "1.0.0" },
@@ -69,7 +69,7 @@ try {
     {},
   );
   assert.equal(projectId, target);
-  const receipt = await call("draw_on_canvas", {
+  const receipt = await call("deliver_screen", {
     sessionId,
     projectId,
     pageId,
@@ -80,6 +80,8 @@ try {
   });
   console.log(receipt);
   assert(receipt.editorConfirmed);
+  assert(receipt.delivery.verified, JSON.stringify(receipt.delivery));
+  assert.equal(receipt.delivery.revision, receipt.revision);
   assert.equal(
     (await call("render_frame", { projectId, frameId: receipt.frameId }))
       .mimeType,

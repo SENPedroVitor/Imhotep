@@ -14,6 +14,7 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub(super) enum HubMsg {
+    OpenExports,
     Replay,
     InspectRevision(usize),
     ForkRevision,
@@ -710,6 +711,27 @@ impl StudioApp {
     pub(super) fn hub_event(&mut self, msg: HubMsg) -> Task<Message> {
         let h = &mut self.hub;
         match msg {
+            OpenExports => {
+                let dir = self.data_dir.join("exports");
+                let result = fs::create_dir_all(&dir).and_then(|_| {
+                    Command::new(if cfg!(windows) {
+                        "explorer.exe"
+                    } else {
+                        "xdg-open"
+                    })
+                    .arg(&dir)
+                    .spawn()
+                });
+                match result {
+                    Err(e) => self.status = format!("{} · {e}", dir.display()),
+                    Ok(mut child) => {
+                        std::thread::spawn(move || {
+                            let _ = child.wait();
+                        });
+                        self.status = dir.display().to_string();
+                    }
+                }
+            }
             Checked(s) => h.update_status = s,
             File(path) => h.file = path,
             Visit(url) => {
@@ -1241,6 +1263,7 @@ impl StudioApp {
             text("Imhotep").size(23).color(p.text_primary),
             space::horizontal(),
             pill("Canvases", Go(1), p, h.screen == 1),
+            pill("Entregas", OpenExports, p, false),
             pill("Histórico", Go(4), p, h.screen == 4),
             pill("Navegador", Go(2), p, h.screen == 2),
             pill("Agentes e skills", Go(3), p, h.screen == 3),
@@ -1601,15 +1624,28 @@ impl StudioApp {
                 input = input.on_submit(Message::Hub(Ask))
             }
             if !h.running {
-                panel = panel.push(pill(
-                    "Ícones SVG",
-                    Prompt(format!(
-                        "/generate-icons {}",
-                        h.prompt.trim_start_matches("/generate-icons ").trim()
-                    )),
-                    p,
-                    h.prompt.starts_with("/generate-icons"),
-                ));
+                let prompt = h
+                    .prompt
+                    .trim_start_matches("/generate-icons ")
+                    .trim_start_matches("/entregar ")
+                    .trim();
+                panel = panel.push(
+                    row![
+                        pill(
+                            "Ícones SVG",
+                            Prompt(format!("/generate-icons {prompt}")),
+                            p,
+                            h.prompt.starts_with("/generate-icons")
+                        ),
+                        pill(
+                            "Entregar React",
+                            Prompt(format!("/entregar {prompt}")),
+                            p,
+                            h.prompt.starts_with("/entregar")
+                        )
+                    ]
+                    .spacing(4),
+                );
             }
             panel = panel.push(input).push(if h.running {
                 text("Trabalhando…").size(13).into()

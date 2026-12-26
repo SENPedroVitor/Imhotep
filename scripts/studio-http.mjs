@@ -68,6 +68,7 @@ const permissions = (write) =>
           "import_avatar",
           "restore_revision",
           "draw_on_canvas",
+          "deliver_screen",
           "create_screen",
           "apply_patch",
           "design_jsx",
@@ -159,7 +160,11 @@ const server = Bun.serve({
       stderr: "ignore",
       env: { ...process.env, IMHOTEP_BRIDGE_TOKEN: "" },
     });
-    const timer = setTimeout(() => child.kill(), 32000);
+    const visual = ["deliver_screen", "verify_react", "studio_review"].includes(
+      msg.params?.name,
+    );
+    if (visual) listener.timeout(req, 130);
+    const timer = setTimeout(() => child.kill(), visual ? 120000 : 32000);
     try {
       child.stdin.write(JSON.stringify(msg) + "\n");
       child.stdin.end();
@@ -183,6 +188,7 @@ const server = Bun.serve({
           [
             "collab_merge",
             "draw_on_canvas",
+            "deliver_screen",
             "agent_cursor",
             "apply_patch",
             "design_jsx",

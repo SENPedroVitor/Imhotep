@@ -89,6 +89,7 @@ try {
   }).then((r) => r.json());
   assert(list.result.tools.some((t) => t.name === "get_active_canvas"));
   assert(!list.result.tools.some((t) => t.name === "draw_on_canvas"));
+  assert(!list.result.tools.some((t) => t.name === "deliver_screen"));
   const blocked = await fetch(url, {
     method: "POST",
     headers,

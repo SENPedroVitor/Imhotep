@@ -7,6 +7,17 @@ use crate::ExportResult;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum CodeFormat {
+    #[serde(rename = "vue-layers")]
+    VueLayers,
+    #[serde(rename = "svelte-layers")]
+    SvelteLayers,
+    #[serde(rename = "react-native-layers")]
+    NativeLayers,
+    #[serde(rename = "flutter-layers")]
+    FlutterLayers,
+    #[serde(rename = "swiftui-layers")]
+    SwiftLayers,
+
     Html,
     React,
     Tailwind,
@@ -188,6 +199,11 @@ pub fn export_code(
     });
 
     match format {
+        CodeFormat::VueLayers
+        | CodeFormat::SvelteLayers
+        | CodeFormat::NativeLayers
+        | CodeFormat::FlutterLayers
+        | CodeFormat::SwiftLayers => crate::layers::generate(doc, root, format),
         CodeFormat::Vue
         | CodeFormat::Svelte
         | CodeFormat::Flutter

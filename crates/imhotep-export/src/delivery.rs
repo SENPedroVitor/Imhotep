@@ -5,6 +5,12 @@ use serde_json::json;
 impl CodeFormat {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
+            "vue-layers" => Self::VueLayers,
+            "svelte-layers" => Self::SvelteLayers,
+            "react-native-layers" => Self::NativeLayers,
+            "flutter-layers" => Self::FlutterLayers,
+            "swiftui-layers" => Self::SwiftLayers,
+
             "html" => Self::Html,
             "react" => Self::React,
             "tailwind" => Self::Tailwind,
