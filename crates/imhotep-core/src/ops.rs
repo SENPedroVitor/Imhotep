@@ -394,15 +394,33 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                     .take()
                     .ok_or_else(|| CoreError::bad_request("Sem formas originais"))?;
                 let [x, y, w, h] = src.bounds;
-                if n.locked || n.rotation.unwrap_or_default() != 0. || w != n.width || h != n.height
-                {
+                if n.locked || w <= 0. || h <= 0. || src.operands.len() < 2 {
                     return Err(CoreError::bad_request(
-                        "Desbloqueie e restaure tamanho e rotação antes de separar ou recombinar",
+                        "Forma bloqueada ou composição inválida",
                     ));
                 }
+                let (sx, sy) = (n.width / w, n.height / h);
+                let angle = n.rotation.unwrap_or_default();
+                let (sin, cos) = angle.to_radians().sin_cos();
                 for (_, a) in &mut src.operands {
-                    a.x += n.x - x;
-                    a.y += n.y - y;
+                    if (sx - sy).abs() > 1e-8
+                        && (a.rotation.unwrap_or_default() != 0.
+                            || a.radius.unwrap_or_default() > 0.
+                            || matches!(a.node_type, NodeType::Polygon | NodeType::Star))
+                    {
+                        return Err(CoreError::bad_request("Restaure as proporções da composição para preservar as curvas e rotações"));
+                    }
+                    // Scale around the original bounding box, then rotate each center.
+                    let dx = (a.x + a.width / 2. - x - w / 2.) * sx;
+                    let dy = (a.y + a.height / 2. - y - h / 2.) * sy;
+                    a.width *= sx;
+                    a.height *= sy;
+                    a.radius = a.radius.map(|r| r * sx);
+                    a.x = n.x + (n.width - a.width) / 2. + dx * cos - dy * sin;
+                    a.y = n.y + (n.height - a.height) / 2. + dx * sin + dy * cos;
+                    if angle != 0. {
+                        a.rotation = Some(a.rotation.unwrap_or_default() + angle);
+                    }
                     a.page_id = n.page_id.clone();
                     a.parent_id = n.parent_id.clone();
                 }
@@ -412,6 +430,7 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                     src.operation = *op;
                     src.bounds = [path.x, path.y, path.width, path.height];
                     [n.x, n.y, n.width, n.height] = src.bounds;
+                    n.rotation = None;
                     n.path_data = path.path_data;
                     n.path_width = path.path_width;
                     n.path_height = path.path_height;

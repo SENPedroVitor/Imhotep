@@ -44,10 +44,10 @@ fn mesh_survives_svg_png_and_react() {
     };
     frame.fills.push(paint.clone());
     doc.nodes.push(frame);
-    let rgba = paint.mesh_pixels().unwrap();
+    let rgba = paint.texture_pixels(128.,128.).unwrap();
     assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
     if let Paint::MeshGradient { columns, .. } = &mut paint { *columns = 0; }
-    assert!(paint.mesh_pixels().is_none());
+    assert!(paint.texture_pixels(128.,128.).is_none());
     let png = render_png_scaled(&doc, Some("grid"), 1.).unwrap();
     let pix = tiny_skia::Pixmap::decode_png(&png).unwrap();
     assert!(pix.pixel(5, 5).unwrap().red() > 220);

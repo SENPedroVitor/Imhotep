@@ -26,6 +26,19 @@ class Page(http.server.BaseHTTPRequestHandler):
 with tempfile.TemporaryDirectory() as data, http.server.ThreadingHTTPServer(("127.0.0.1",0),Page) as httpd:
     threading.Thread(target=httpd.serve_forever,daemon=True).start()
     url = "http://127.0.0.1:%d/" % httpd.server_port
+    if sys.platform == "win32" and os.environ.get("IMHOTEP_CHECK_CANVAS"):
+        with tempfile.TemporaryDirectory() as empty:
+            design = pathlib.Path(empty) / "test.html"
+            design.write_text("<main>Imhotep</main>")
+            probe = subprocess.Popen([sys.argv[1],"--data-dir",empty,"--open",str(design)])
+            try:
+                status = probe.wait(timeout=15)
+                raise RuntimeError(f"Canvas sem navegador encerrou com {status:#x}")
+            except subprocess.TimeoutExpired:
+                print("Canvas sem navegador OK", flush=True)
+            finally:
+                probe.terminate()
+                probe.wait(timeout=15)
     editor = subprocess.Popen([sys.argv[1],"--data-dir",data,"--web",url])
     try:
         for _ in range(60):

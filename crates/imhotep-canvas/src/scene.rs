@@ -687,7 +687,7 @@ fn draw_node_recursive(
                         Fill::NonZero,
                         local_tf,
                         &brush,
-                        mesh_transform(paint, rw, rh),
+                        texture_transform(paint, rw, rh),
                         &shape_path,
                     );
                 }
@@ -702,7 +702,7 @@ fn draw_node_recursive(
                         &stroke,
                         local_tf,
                         &brush,
-                        mesh_transform(&st.paint, rw, rh),
+                        texture_transform(&st.paint, rw, rh),
                         &shape_path,
                     );
                 }
@@ -1237,19 +1237,32 @@ fn hex_to_vello_color(hex: &str, extra_opacity: f64) -> Option<Color> {
     Some(Color::from_rgba8(r, g, b, alpha))
 }
 
-fn mesh_transform(p: &Paint, w: f64, h: f64) -> Option<Affine> {
-    let size = Paint::MESH_SIZE as f64;
-    matches!(p, Paint::MeshGradient { .. }).then(|| Affine::scale_non_uniform(w / size, h / size))
+fn texture_transform(p: &Paint, w: f64, h: f64) -> Option<Affine> {
+    let (width, height) = Paint::texture_size(w, h);
+    matches!(
+        p,
+        Paint::MeshGradient { .. } | Paint::AngularGradient { .. }
+    )
+    .then(|| Affine::scale_non_uniform(w / width as f64, h / height as f64))
 }
 
 fn paint_to_vello_brush(paint: &Paint, w: f64, h: f64) -> Option<Brush> {
     match paint {
-        Paint::MeshGradient { visible: true, .. } => {
+        Paint::MeshGradient { visible: true, .. }
+        | Paint::AngularGradient { visible: true, .. } => {
             use vello::peniko::{ImageAlphaType, ImageBrush, ImageData, ImageFormat};
             static CACHE: OnceLock<Mutex<HashMap<String, ImageData>>> = OnceLock::new();
-            let key = serde_json::to_string(paint).ok()?;
+            let aspect = if matches!(paint, Paint::AngularGradient { .. }) {
+                w / h
+            } else {
+                1.
+            };
+            let (width, height) = Paint::texture_size(w, h);
+            let key = serde_json::to_string(&(paint, aspect, width, height)).ok()?;
             let mut cache = CACHE.get_or_init(Default::default).lock().ok()?;
-            if cache.len() >= 128 {
+            if cache.len() >= 128
+                || cache.values().map(|v| v.data.len()).sum::<usize>() >= 64 * 1024 * 1024
+            {
                 cache.clear();
             }
             if !cache.contains_key(&key) {
@@ -1258,9 +1271,9 @@ fn paint_to_vello_brush(paint: &Paint, w: f64, h: f64) -> Option<Brush> {
                     ImageData {
                         format: ImageFormat::Rgba8,
                         alpha_type: ImageAlphaType::AlphaPremultiplied,
-                        width: Paint::MESH_SIZE,
-                        height: Paint::MESH_SIZE,
-                        data: Blob::new(Arc::new(paint.mesh_pixels()?)),
+                        width,
+                        height,
+                        data: Blob::new(Arc::new(paint.texture_pixels(w, h)?)),
                     },
                 );
             }
@@ -1301,22 +1314,11 @@ fn paint_to_vello_brush(paint: &Paint, w: f64, h: f64) -> Option<Brush> {
         Paint::RadialGradient {
             cx,
             cy,
-            stops,
-            opacity,
-            visible: true,
-            ..
-        }
-        | Paint::AngularGradient {
-            cx,
-            cy,
+            r: radius,
             stops,
             opacity,
             visible: true,
         } => {
-            let radius = match paint {
-                Paint::RadialGradient { r, .. } => *r,
-                _ => 0.5,
-            };
             let cs: Vec<ColorStop> = stops
                 .iter()
                 .filter_map(|s| {

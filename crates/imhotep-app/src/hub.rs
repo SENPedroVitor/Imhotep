@@ -17,7 +17,7 @@ pub(super) enum HubMsg {
     Native(bool),
     NativeSize(iced::Size),
     Navigate(&'static str),
-    NativeResult(u64, Result<(), String>),
+    NativeResult(u64, Result<Option<String>, String>),
     OpenExports,
     Replay,
     InspectRevision(usize),
@@ -76,6 +76,7 @@ pub(super) struct Hub {
     native_check: Instant,
     native_open: bool,
     native_start: bool,
+    native_typing: bool,
     capture_address: Option<String>,
     previews: HashMap<String, (i64, image::Handle)>,
     pub cursors: HashMap<String, (f64, f64, f64, f64, Instant)>,
@@ -351,6 +352,7 @@ impl Hub {
             native_check: Instant::now(),
             native_open: false,
             native_start: false,
+            native_typing: false,
             capture_address: None,
             session: new_id(),
             previews: HashMap::new(),
@@ -825,12 +827,22 @@ impl StudioApp {
                     h.note.clear();
                 }
                 if h.native_open {
+                    h.native_typing = false;
                     return h.request(action);
                 }
             }
             Navigate(_) => {}
             NativeResult(epoch, result) => {
                 if h.native_epoch == epoch && h.native {
+                    if let Ok(Some(url)) = &result {
+                        if !h.native_typing
+                            && url.len() <= 4096
+                            && (url.starts_with("https://") || url.starts_with("http://"))
+                            && !url.split('/').nth(2).is_some_and(|v| v.contains('@'))
+                        {
+                            h.address = url.clone();
+                        }
+                    }
                     if let Err(e) = result {
                         h.note = e;
                         h.native_open = false;
@@ -1162,6 +1174,7 @@ impl StudioApp {
                 }
             }
             Address(s) => {
+                h.native_typing = h.native;
                 h.shared = None;
                 h.address = s
             }

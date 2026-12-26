@@ -169,6 +169,86 @@ try {
   writeFileSync(join(dir, "tokens.css"), ":root{--accent:#123456}");
   assert(run(["cli", "index", projectId, dir, "--apply"]).includes("accent"));
   console.log("Sincronização TSX e verificação em três tamanhos OK");
+  const project = call("create_project", { name: "Texturas e formas" });
+  const pid = project.id;
+  const patch = (operationId, baseRevision, operations) =>
+    call("apply_patch", {
+      projectId: pid,
+      operationId,
+      baseRevision,
+      operations,
+      author: "vector-test",
+    });
+  const createLayer = (id, type, extra) => ({
+    type: "create_node",
+    node: {
+      id,
+      name: id,
+      pageId: project.document.pages[0].id,
+      type,
+      x: 0,
+      y: 0,
+      width: 128,
+      height: 128,
+      ...extra,
+    },
+  });
+  const mesh = {
+    type: "meshGradient",
+    columns: 2,
+    colors: ["#ff0000", "#00ff00", "#0000ff", "#ffffff"],
+  };
+  const angular = {
+    type: "angularGradient",
+    stops: [
+      { offset: 0, color: "#000000" },
+      { offset: 1, color: "#ffffff" },
+    ],
+  };
+  const drawn = patch("textures", project.revision, [
+    createLayer("textures", "frame", { width: 256, fill: "#ffffff" }),
+    createLayer("mesh", "rectangle", { parentId: "textures", fills: [mesh] }),
+    createLayer("angular", "rectangle", {
+      parentId: "textures",
+      x: 128,
+      fills: [angular],
+    }),
+  ]);
+  const textureReport = call("verify_react", {
+    projectId: pid,
+    frameId: "textures",
+    widths: [],
+  });
+  console.log("React • malha e angular", textureReport.after[0].exactPercent);
+  assert(
+    !textureReport.after[0].sizeMismatch &&
+      textureReport.after[0].exactPercent === 100,
+  );
+  const joined = patch("combine", drawn.revision, [
+    { type: "update_node", id: "angular", changes: { x: 64 } },
+    {
+      type: "boolean",
+      ids: ["mesh", "angular"],
+      operation: "union",
+      id: "combined",
+    },
+  ]);
+  const edited = patch("intersection", joined.revision, [
+    { type: "edit_boolean", id: "combined", operation: "intersect" },
+  ]);
+  assert.equal(
+    edited.document.nodes.find((n) => n.id === "combined").width,
+    64,
+  );
+  const split = patch("split", edited.revision, [
+    { type: "edit_boolean", id: "combined" },
+  ]);
+  assert.deepEqual(
+    split.document.nodes
+      .filter((n) => n.parentId === "textures")
+      .map((n) => n.id),
+    ["mesh", "angular"],
+  );
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

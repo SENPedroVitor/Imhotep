@@ -30,24 +30,36 @@ impl Request {
                         let result = STATE.with(|s| {
                             let mut state = s.borrow_mut();
                             if state.0 > gen {
-                                return Ok(());
+                                return Ok(None);
                             }
                             if state.0 < gen || action == "close" {
                                 state.1 = None;
                                 state.0 = gen;
                             }
                             if action == "close" {
-                                return Ok(());
+                                return Ok(None);
                             }
                             if state.1.is_none() {
                                 if action != "go" {
-                                    return Ok(());
+                                    return Ok(None);
                                 }
                                 let handle = parent.window_handle().map_err(|e| e.to_string())?;
+                                let trace = std::env::var_os("IMHOTEP_TRACE_STARTUP").is_some();
+                                if trace {
+                                    eprintln!("Imhotep: creating child browser");
+                                }
                                 state.1 = Some(Host::new(handle.as_raw(), rect)?);
+                                if trace {
+                                    eprintln!("Imhotep: child browser ready");
+                                }
                             }
                             let host = state.1.as_mut().unwrap();
-                            host.command(action, &req.url, rect)
+                            host.command(action, &req.url, rect)?;
+                            Ok(if action == "check" {
+                                host.address()
+                            } else {
+                                None
+                            })
                         });
                         Message::Hub(HubMsg::NativeResult(gen, result))
                     })
@@ -60,7 +72,10 @@ impl Request {
 thread_local! {static STATE: RefCell<(u64,Option<Host>)>=const{RefCell::new((0,None))};}
 
 #[cfg(target_os = "linux")]
-struct Host(std::process::Child);
+struct Host(
+    std::process::Child,
+    std::sync::Arc<std::sync::Mutex<Option<String>>>,
+);
 #[cfg(target_os = "linux")]
 impl Host {
     fn new(raw: RawWindowHandle, _: [i32; 4]) -> Result<Self, String> {
@@ -69,7 +84,7 @@ impl Host {
             RawWindowHandle::Xcb(x) => x.window.get() as u64,
             _ => return Err("WebKitGTK requer X11 ou XWayland. Use o modo de captura.".into()),
         };
-        let child = std::process::Command::new("/usr/bin/python3")
+        let mut child = std::process::Command::new("/usr/bin/python3")
             .args([
                 "-I",
                 "-u",
@@ -80,9 +95,29 @@ impl Host {
             .env("GDK_BACKEND", "x11")
             .env("GDK_SCALE", "1")
             .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        Ok(Self(child))
+        let address = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let latest = address.clone();
+        let output = child.stdout.take().ok_or("Sem canal do WebKit")?;
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(output)
+                .lines()
+                .map_while(Result::ok)
+            {
+                if let Ok(url) = serde_json::from_str::<String>(&line) {
+                    if let Ok(mut current) = latest.lock() {
+                        *current = Some(url);
+                    }
+                }
+            }
+        });
+        Ok(Self(child, address))
+    }
+    fn address(&self) -> Option<String> {
+        self.1.lock().ok()?.clone()
     }
     fn command(&mut self, action: &str, url: &str, rect: [i32; 4]) -> Result<(), String> {
         use std::io::Write;
@@ -121,6 +156,9 @@ fn bounds([x, y, w, h]: [i32; 4]) -> wry::Rect {
 }
 #[cfg(windows)]
 impl Host {
+    fn address(&self) -> Option<String> {
+        self.0.url().ok()
+    }
     fn new(raw: RawWindowHandle, rect: [i32; 4]) -> Result<Self, String> {
         // Called on the Iced event thread while the owning window handle is borrowed.
         let parent = unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) };
@@ -155,6 +193,9 @@ impl Host {
 struct Host;
 #[cfg(not(any(windows, target_os = "linux")))]
 impl Host {
+    fn address(&self) -> Option<String> {
+        None
+    }
     fn new(_: RawWindowHandle, _: [i32; 4]) -> Result<Self, String> {
         Err("Use Captura".into())
     }

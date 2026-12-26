@@ -1,5 +1,11 @@
 # Imhotep
 
+## Studio 0.15
+
+[Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia da WebView, vetores e degradês](docs/Studio-0.15.md)
+
+Abra **WebView** no navegador lateral para interagir com referências. Use **Captura** para compartilhar uma sessão separada com o agente. No canvas, combine e separe formas, mova junções com Shift e edite as cores de malhas e degradês angulares.
+
 ## Studio 0.14
 
 [Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia de entrega e testes da 1.0](docs/Studio-0.14.md)

@@ -402,13 +402,13 @@ pub(crate) fn paint_to_svg_attr(
     *def_counter += 1;
     let gid = format!("grad-{}", *def_counter);
     let (kind, stops, opacity) = match paint {
-        Paint::MeshGradient { .. } => {
+        Paint::MeshGradient { .. } | Paint::AngularGradient { .. } => {
             use base64::Engine;
-            let size = Paint::MESH_SIZE;
+            let (width, height) = Paint::texture_size(w, h);
             let Some(png) = paint
-                .mesh_pixels()
+                .texture_pixels(w, h)
                 .and_then(|pixels| {
-                    tiny_skia::Pixmap::from_vec(pixels, tiny_skia::IntSize::from_wh(size, size)?)
+                    tiny_skia::Pixmap::from_vec(pixels, tiny_skia::IntSize::from_wh(width, height)?)
                 })
                 .and_then(|p| p.encode_png().ok())
             else {
@@ -441,22 +441,11 @@ pub(crate) fn paint_to_svg_attr(
         Paint::RadialGradient {
             cx,
             cy,
-            stops,
-            opacity,
-            ..
-        }
-        | Paint::AngularGradient {
-            cx,
-            cy,
+            r,
             stops,
             opacity,
             ..
         } => {
-            let r = if let Paint::RadialGradient { r, .. } = paint {
-                *r
-            } else {
-                0.5
-            };
             let _ = write!(
                 defs,
                 r#"<radialGradient id="{gid}" gradientUnits="userSpaceOnUse" cx="{}" cy="{}" r="{}">"#,

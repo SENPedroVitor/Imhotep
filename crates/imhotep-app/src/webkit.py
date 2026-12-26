@@ -32,6 +32,11 @@ def deny(view, request):
     request.deny()
     return True
 
+def address_changed(view, _):
+    uri = view.get_uri()
+    if uri and len(uri) <= 4096 and permitted(uri):
+        print(json.dumps(uri), flush=True)
+
 def create(parent):
     window = Gtk.Window(type=Gtk.WindowType.POPUP)
     window.set_title("Imhotep WebKit")
@@ -39,6 +44,7 @@ def create(parent):
     context.connect("download-started", lambda _, download: download.cancel())
     view = WebKit2.WebView.new_with_context(context)
     view.connect("decide-policy", decide)
+    view.connect("notify::uri", address_changed)
     view.connect("permission-request", deny)
     view.connect("run-file-chooser", lambda _, dialog: (dialog.cancel(), True)[1])
     view.connect("web-process-terminated", lambda *_: Gtk.main_quit())

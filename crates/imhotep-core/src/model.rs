@@ -1234,6 +1234,9 @@ fn is_default_blend(b: &BlendMode) -> bool {
 /// Parses `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA` into `(r, g, b, a)` in `0..=255`.
 pub fn parse_hex_color(hex: &str) -> Option<(u8, u8, u8, u8)> {
     let h = hex.strip_prefix('#')?;
+    if !h.is_ascii() {
+        return None;
+    }
     match h.len() {
         3 => {
             let r = u8::from_str_radix(&h[0..1], 16).ok()? * 17;
@@ -1274,7 +1277,55 @@ pub fn format_hex_color(r: u8, g: u8, b: u8, a: u8) -> String {
 }
 
 impl Paint {
-    pub const MESH_SIZE: u32 = 128;
+    pub fn texture_size(w: f64, h: f64) -> (u32, u32) {
+        let size = |v: f64| v.round().clamp(2., 1024.) as u32;
+        (size(w), size(h))
+    }
+    pub fn texture_pixels(&self, w: f64, h: f64) -> Option<Vec<u8>> {
+        let (width, height) = Self::texture_size(w, h);
+        let Self::AngularGradient {
+            cx,
+            cy,
+            stops,
+            opacity,
+            visible: true,
+        } = self
+        else {
+            return self.mesh_pixels(width, height);
+        };
+        let mut stops: Vec<_> = stops
+            .iter()
+            .filter_map(|stop| {
+                let (r, g, b, a) = parse_hex_color(&stop.color)?;
+                let alpha = a as f64 * opacity.clamp(0., 1.) / 255.;
+                Some((
+                    stop.offset.clamp(0., 1.),
+                    [r, g, b, 255].map(|v| v as f64 * alpha),
+                ))
+            })
+            .collect();
+        if stops.is_empty() {
+            return None;
+        }
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            let dy = ((y as f64 + 0.5) / height as f64 - cy) * h;
+            for x in 0..width {
+                let dx = ((x as f64 + 0.5) / width as f64 - cx) * w;
+                // CSS conic-gradient starts at twelve o'clock and advances clockwise.
+                let t = (dx.atan2(-dy) / std::f64::consts::TAU).rem_euclid(1.);
+                let i = stops.partition_point(|s| s.0 <= t);
+                let (a, left) = stops[i.saturating_sub(1)];
+                let (b, right) = stops[i.min(stops.len() - 1)];
+                let u = if b > a { (t - a) / (b - a) } else { 0. };
+                for k in 0..4 {
+                    out.push(((1. - u) * left[k] + u * right[k]).round() as u8);
+                }
+            }
+        }
+        Some(out)
+    }
     pub fn valid_mesh(&self) -> bool {
         match self {
             Self::MeshGradient {
@@ -1295,7 +1346,7 @@ impl Paint {
         }
     }
     /// Premultiplied RGBA shared by Vello and the SVG/React texture.
-    pub fn mesh_pixels(&self) -> Option<Vec<u8>> {
+    fn mesh_pixels(&self, width: u32, height: u32) -> Option<Vec<u8>> {
         let Self::MeshGradient {
             columns,
             colors,
@@ -1317,16 +1368,16 @@ impl Paint {
             })
             .collect();
         let cols = *columns;
-        let axis = |i: u32, n: usize| {
-            let v = i as f64 * (n - 1) as f64 / (Self::MESH_SIZE - 1) as f64;
+        let axis = |i: u32, n: usize, size: u32| {
+            let v = i as f64 * (n - 1) as f64 / (size - 1) as f64;
             let start = (v as usize).min(n - 2);
             (start, v - start as f64)
         };
-        let mut pixels = Vec::with_capacity((Self::MESH_SIZE * Self::MESH_SIZE * 4) as usize);
-        for y in 0..Self::MESH_SIZE {
-            let (row, v) = axis(y, cells.len() / cols);
-            for x in 0..Self::MESH_SIZE {
-                let (col, u) = axis(x, cols);
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            let (row, v) = axis(y, cells.len() / cols, height);
+            for x in 0..width {
+                let (col, u) = axis(x, cols, width);
                 let i = row * cols + col;
                 for k in 0..4 {
                     let mix = |j: usize| cells[j][k] * (1. - u) + cells[j + 1][k] * u;

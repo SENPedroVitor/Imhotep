@@ -117,6 +117,8 @@ enum Message {
     ToggleWrap(bool),
     ToggleMask(bool),
     AddGradientFill,
+    SetPaint(Option<Paint>),
+    PaintColor(usize, String),
     AddDropShadow,
     CycleBlendMode,
     SetConstraintH(HorizontalConstraint),
@@ -214,6 +216,7 @@ struct StudioApp {
     insp_id: Option<String>,
     insp_name: String,
     insp_fill: String,
+    paint_colors: Vec<String>,
     insp_stroke: String,
     insp_stroke_w: String,
     insp_radius: String,
@@ -341,6 +344,7 @@ impl StudioApp {
             insp_id: None,
             insp_name: String::new(),
             insp_fill: String::new(),
+            paint_colors: vec![],
             insp_stroke: String::new(),
             insp_stroke_w: String::new(),
             insp_radius: String::new(),
@@ -475,6 +479,16 @@ impl StudioApp {
         };
         self.insp_id = Some(n.id.clone());
         self.insp_name = n.name;
+        self.paint_colors = match n.fills.first() {
+            Some(Paint::MeshGradient { colors, .. }) => colors.clone(),
+            Some(
+                Paint::AngularGradient { stops, .. }
+                | Paint::LinearGradient { stops, .. }
+                | Paint::RadialGradient { stops, .. },
+            ) => stops.iter().map(|s| s.color.clone()).collect(),
+            Some(Paint::Solid { color, .. }) => vec![color.clone()],
+            None => vec![],
+        };
         self.insp_fill = n.fill.unwrap_or_else(|| "none".into());
         self.insp_stroke = n.stroke.unwrap_or_else(|| "none".into());
         self.insp_stroke_w = format!("{:.1}", n.stroke_width.unwrap_or(1.0));
@@ -1107,6 +1121,34 @@ impl StudioApp {
             Message::ToggleClip(b) => self.update_selected_field("clip", json!(b)),
             Message::ToggleWrap(b) => self.update_selected_field("wrap", json!(b)),
             Message::ToggleMask(b) => self.update_selected_field("isMask", json!(b)),
+            Message::PaintColor(i, value) => {
+                if let Some(input) = self.paint_colors.get_mut(i) {
+                    *input = value.clone();
+                    if imhotep_core::parse_hex_color(&value).is_some() {
+                        let mut paints = self
+                            .primary_selected()
+                            .map(|n| n.fills.clone())
+                            .unwrap_or_default();
+                        let slot = match paints.first_mut() {
+                            Some(Paint::MeshGradient { colors, .. }) => colors.get_mut(i),
+                            Some(
+                                Paint::AngularGradient { stops, .. }
+                                | Paint::LinearGradient { stops, .. }
+                                | Paint::RadialGradient { stops, .. },
+                            ) => stops.get_mut(i).map(|s| &mut s.color),
+                            Some(Paint::Solid { color, .. }) if i == 0 => Some(color),
+                            _ => None,
+                        };
+                        if let Some(color) = slot {
+                            *color = value;
+                            self.update_selected_field("fills", json!(paints));
+                        }
+                    }
+                }
+            }
+            Message::SetPaint(fill) => {
+                self.update_selected_field("fills", json!(fill.into_iter().collect::<Vec<_>>()))
+            }
             Message::AddGradientFill => {
                 let grad = vec![Paint::LinearGradient {
                     angle: 135.0,
@@ -3597,14 +3639,55 @@ impl StudioApp {
                             row![
                                 text("Preenchimento").size(12).color(p.text_primary),
                                 space::horizontal(),
-                                button(text("+ Gradiente").size(11.5))
+                            ]
+                            .align_y(Alignment::Center),
+                        )
+                        .push(
+                            row![
+                                button(text("Cor").size(11.5))
+                                    .padding([3, 5])
+                                    .style(icon_button_style(p, false))
+                                    .on_press(Message::SetPaint(None)),
+                                button(text("Malha").size(11.5))
+                                    .padding([3, 5])
+                                    .style(icon_button_style(p, false))
+                                    .on_press(Message::SetPaint(Some(Paint::MeshGradient {
+                                        columns: 2,
+                                        colors: ["#23356F", "#9378FF", "#34C5AE", "#F58B62"]
+                                            .map(String::from)
+                                            .to_vec(),
+                                        opacity: 1.,
+                                        visible: true
+                                    }))),
+                                button(text("Angular").size(11.5))
+                                    .padding([3, 5])
+                                    .style(icon_button_style(p, false))
+                                    .on_press(Message::SetPaint(Some(Paint::AngularGradient {
+                                        cx: 0.5,
+                                        cy: 0.5,
+                                        stops: [
+                                            (0., "#23356F"),
+                                            (0.33, "#9378FF"),
+                                            (0.66, "#34C5AE"),
+                                            (1., "#23356F")
+                                        ]
+                                        .map(|(offset, color)| GradientStop {
+                                            offset,
+                                            color: color.into()
+                                        })
+                                        .to_vec(),
+                                        opacity: 1.,
+                                        visible: true
+                                    }))),
+                                button(text("Linear").size(11.5))
                                     .padding([2, 7])
                                     .style(icon_button_style(p, false))
                                     .on_press(Message::AddGradientFill),
                             ]
                             .align_y(Alignment::Center),
-                        )
-                        .push(
+                        );
+                    if self.paint_colors.is_empty() {
+                        col = col.push(
                             row![
                                 container(space::horizontal())
                                     .width(22)
@@ -3621,7 +3704,31 @@ impl StudioApp {
                             .spacing(6)
                             .align_y(Alignment::Center),
                         );
-
+                    } else {
+                        for (line, colors) in self.paint_colors.chunks(2).enumerate() {
+                            let mut inputs = Row::new().spacing(6).align_y(Alignment::Center);
+                            for (k, hex) in colors.iter().enumerate() {
+                                let index = 2 * line + k;
+                                inputs = inputs
+                                    .push(
+                                        container(space::horizontal())
+                                            .width(15)
+                                            .height(18)
+                                            .style(swatch_style(hex, p)),
+                                    )
+                                    .push(
+                                        text_input("#FFFFFF", hex)
+                                            .font(crate::theme::MONO)
+                                            .on_input(move |v| Message::PaintColor(index, v))
+                                            .style(flat_input_style(p))
+                                            .padding([4, 5])
+                                            .size(11.5)
+                                            .width(Length::FillPortion(1)),
+                                    );
+                            }
+                            col = col.push(inputs);
+                        }
+                    }
                     // Stroke with live color swatch
                     col = col
                         .push(rule::horizontal(1).style(subtle_rule_style(p)))

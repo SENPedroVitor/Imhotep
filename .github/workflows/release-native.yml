@@ -163,10 +163,20 @@ jobs:
           bun scripts/verify-portable.mjs dist/imhotep-windows-x64/imhotep.exe
           if ($LASTEXITCODE -ne 0) { throw "Portable verification failed" }
           $env:RUST_BACKTRACE = "1"
+          $env:IMHOTEP_TRACE_STARTUP = "1"
+          $env:IMHOTEP_CHECK_CANVAS = "1"
+          Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion
           python scripts/verify-webview.py dist/imhotep-windows-x64/imhotep.exe
           if ($LASTEXITCODE -ne 0) {
             Get-WinEvent -FilterHashtable @{LogName="Application"; StartTime=(Get-Date).AddMinutes(-2)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'imhotep.exe' } | Select-Object -First 2 -ExpandProperty Message
-            throw "WebView2 verification failed"
+            $env:IMHOTEP_VELLO_CPU = "1"
+            python scripts/verify-webview.py dist/imhotep-windows-x64/imhotep.exe
+            if ($LASTEXITCODE -ne 0) {
+              $env:ICED_BACKEND = "tiny-skia"
+              Remove-Item Env:IMHOTEP_CHECK_CANVAS
+              python scripts/verify-webview.py dist/imhotep-windows-x64/imhotep.exe
+            }
+            throw "Default canvas or WebView2 failed. Fallback diagnostics above."
           }
           Compress-Archive -Path dist/imhotep-windows-x64 -DestinationPath ${{ matrix.artifact }}
 
