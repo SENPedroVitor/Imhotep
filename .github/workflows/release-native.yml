@@ -138,6 +138,8 @@ jobs:
           export IMHOTEP_BIN="$PWD/dist/imhotep-linux-x64/imhotep"
           bun run verify:feedback
           bun run verify:delivery
+          bun scripts/verify-studio16.mjs
+          bun run verify:live
           dist/imhotep-linux-x64/imhotep --version
           dist/imhotep-linux-x64/engine/bun --version
           xvfb-run -a -s '-screen 0 1440x960x24' bun scripts/verify-window.mjs dist/imhotep-linux-x64/imhotep

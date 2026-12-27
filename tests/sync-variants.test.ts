@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test";
-function sync(source: string, direction: string) {
+function sync(source: string, direction: string, simple = false) {
   const options = [
     { id: "sm", variant: "variant=dark,size=sm" },
     { id: "lg", variant: "size=lg,variant=light" },
   ];
+  if (simple) {
+    options[0].variant = "size=sm";
+    options[1].variant = "size=lg";
+  }
   const instances = [
     {
       id: "b",
@@ -34,4 +38,10 @@ test("não reescreve expressão dinâmica em variante", () => {
   expect(() =>
     sync('const c=<Button variant={"dark"+mode} size="sm"/>', "out"),
   ).toThrow();
+});
+
+test("sincroniza eixo size sem exigir atributo variant", () => {
+  const input = 'const c=<Button size="lg" title="Preservado"/>';
+  expect(sync(input, "in", true).changes[0].componentId).toBe("lg");
+  expect(sync(input, "out", true).output).toBe(input.replace('"lg"', '"sm"'));
 });

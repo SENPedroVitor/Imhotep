@@ -21,6 +21,7 @@ const transpiler = new Bun.Transpiler({
   tsconfig: { compilerOptions: { jsx: "react" } },
 });
 const tab = new BrowserTab();
+const started = performance.now();
 const controller = setTimeout(() => {
   console.error("Tempo de avaliação excedido");
   process.exit(1);
@@ -276,13 +277,16 @@ try {
     correction = null;
   const trials = [];
   async function test(shifts) {
-    let i = 0;
-    const candidate = code.replace(/data-ih-text="" style=\{\{/g, (match) => {
-      const { dx = 0, dy = 0 } = shifts[i++] ?? {};
-      return dx || dy
-        ? match + 'translate: "' + dx + "px " + dy + 'px", '
-        : match;
-    });
+    const byId = new Map(shifts.map((s: any) => [s.id, s]));
+    const candidate = code.replace(
+      /data-node-id="([^"]+)" data-ih-text=""[^<>]*? style=\{\{/g,
+      (match, id) => {
+        const { dx = 0, dy = 0 } = byId.get(id) ?? {};
+        return dx || dy
+          ? match + 'translate: "' + dx + "px " + dy + 'px", '
+          : match;
+      },
+    );
     if (candidate === code) return false;
     await mount(candidate);
     const report = await measure();
@@ -344,7 +348,7 @@ try {
     !before.some((r) => r.sizeMismatch) &&
     after.some((r) => r.issues.some((i) => i.kind === "text"))
   ) {
-    for (const css of [
+    const candidates = [
       'letterSpacing:"-0.05px"',
       'letterSpacing:"0.05px"',
       'textIndent:"-0.25px"',
@@ -352,58 +356,82 @@ try {
       'textIndent:"-0.5px"',
       'textIndent:"0.5px"',
       'fontKerning:"none"',
-    ]) {
-      const base = output;
-      if (base.includes(css.split(":")[0] + ":")) continue;
-      const inject = (ids?: Set<string>) =>
-        base.replace(
-          /data-node-id="([^"]+)" data-ih-text=""([^<>]*?) style=\{\{/g,
-          (match, id) => (!ids || ids.has(id) ? match + css + ", " : match),
-        );
-      let candidate = inject();
-      if (candidate === base) continue;
-      await mount(candidate);
-      let report = await measure();
-      const ids = new Set<string>();
-      for (const item of after.flatMap((r) => r.issues)) {
-        if (item.kind !== "text") continue;
-        let improves = false;
-        const safe = after.every((r, i) => {
-          const old = r.issues.find((q) => q.id === item.id),
-            next = report[i].issues.find((q) => q.id === item.id);
-          if (!old || !next) return !next;
-          if (next.pixels < old.pixels) improves = true;
-          return next.loss <= old.loss && next.pixels <= old.pixels;
-        });
-        if (safe && improves) ids.add(item.id);
-      }
-      if (ids.size) {
-        candidate = inject(ids);
+      'textIndent:"-0.75px"',
+      'textIndent:"0.75px"',
+      'letterSpacing:"-0.1px"',
+      'letterSpacing:"0.1px"',
+    ];
+    for (let round = 1; round <= 2; round++) {
+      const previous = output;
+      for (const css of candidates) {
+        if (
+          performance.now() - started > 63000 ||
+          after.every((r) => r.changed === 0)
+        )
+          break;
+        const base = output;
+        const key = css.split(":")[0];
+        const inject = (ids?: Set<string>) =>
+          base.replace(
+            /data-node-id="([^"]+)" data-ih-text=""[^<>]*? style=\{\{([^{}]*?)\}\}/g,
+            (match, id, style) => {
+              if (ids && !ids.has(id)) return match;
+              if (!after.some((r) => r.issues.some((q) => q.id === id)))
+                return match;
+              const pattern = new RegExp(key + ':"[^"]*", ');
+              const updated = pattern.test(style)
+                ? style.replace(pattern, css + ", ")
+                : css + ", " + style;
+              return match.replace(style, () => updated);
+            },
+          );
+        let candidate = inject();
+        if (candidate === base) continue;
         await mount(candidate);
-        report = await measure();
+        let report = await measure();
+        const ids = new Set<string>();
+        for (const item of after.flatMap((r) => r.issues)) {
+          if (item.kind !== "text") continue;
+          let improves = false;
+          const safe = after.every((r, i) => {
+            const old = r.issues.find((q) => q.id === item.id),
+              next = report[i].issues.find((q) => q.id === item.id);
+            if (!old || !next) return !next;
+            if (next.pixels < old.pixels) improves = true;
+            return next.loss <= old.loss && next.pixels <= old.pixels;
+          });
+          if (safe && improves) ids.add(item.id);
+        }
+        if (ids.size) {
+          candidate = inject(ids);
+          await mount(candidate);
+          report = await measure();
+        }
+        report.forEach((r) => delete r.offsets);
+        const accepted =
+          report.every(
+            (r, i) =>
+              !r.sizeMismatch &&
+              r.changed <= after[i].changed &&
+              r.error <= after[i].error,
+          ) && report.some((r, i) => r.changed < after[i].changed);
+        trials.push({
+          css,
+          round,
+          accepted,
+          changed: report.map((r) => r.changed),
+          error: report.map((r) => r.error),
+        });
+        if (accepted) {
+          after = report;
+          output = candidate;
+          correction = [
+            ...(correction ?? []),
+            { css, layers: ids.size ? [...ids] : "all" },
+          ];
+        }
       }
-      report.forEach((r) => delete r.offsets);
-      const accepted =
-        report.every(
-          (r, i) =>
-            !r.sizeMismatch &&
-            r.changed <= after[i].changed &&
-            r.error <= after[i].error,
-        ) && report.some((r, i) => r.changed < after[i].changed);
-      trials.push({
-        css,
-        accepted,
-        changed: report.map((r) => r.changed),
-        error: report.map((r) => r.error),
-      });
-      if (accepted) {
-        after = report;
-        output = candidate;
-        correction = [
-          ...(correction ?? []),
-          { css, layers: ids.size ? [...ids] : "all" },
-        ];
-      }
+      if (output === previous) break;
     }
   }
   if (repair && !before.some((r) => r.sizeMismatch)) {
@@ -461,7 +489,12 @@ try {
       }
     }
   }
+  const exact = after.every((r) => !r.sizeMismatch && r.changed === 0);
   await send({
+    exact,
+    remainingLayers: [
+      ...new Set(after.flatMap((r) => r.issues.map((i) => i.id))),
+    ],
     before,
     after,
     correction,

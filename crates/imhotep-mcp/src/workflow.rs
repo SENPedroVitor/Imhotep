@@ -26,6 +26,9 @@ fn problems(r: &Value) -> BTreeSet<String> {
             .to_string(),
         );
     }
+    for issue in r["accessibility"].as_array().into_iter().flatten() {
+        result.insert(issue.to_string());
+    }
     for issue in r["lint"]["issues"].as_array().into_iter().flatten() {
         result.insert(issue.to_string());
     }
@@ -198,6 +201,7 @@ pub fn run(store: &SqliteStore, tool: &str, a: &Value) -> Result<Value, String> 
     let mut merged = d.clone();
     let mut changes = vec![];
     let mut conflicts = vec![];
+    let mut combined = BTreeMap::new();
     for id in map
         .keys()
         .chain(incoming.keys())
@@ -209,6 +213,13 @@ pub fn run(store: &SqliteStore, tool: &str, a: &Value) -> Result<Value, String> 
             continue;
         }
         if old != ours {
+            if let (Some(base), Some(local), Some(remote)) = (old, ours, new) {
+                if let Some(node) = merge_fields(base, local, remote) {
+                    combined.insert(id, node);
+                    changes.push(id);
+                    continue;
+                }
+            }
             conflicts.push(id);
             continue;
         }
@@ -220,7 +231,10 @@ pub fn run(store: &SqliteStore, tool: &str, a: &Value) -> Result<Value, String> 
             return true;
         }
         if let Some(v) = incoming.get(n.id.as_str()) {
-            *n = (**v).clone();
+            *n = combined
+                .get(n.id.as_str())
+                .cloned()
+                .unwrap_or_else(|| (**v).clone());
             true
         } else {
             false
@@ -233,7 +247,7 @@ pub fn run(store: &SqliteStore, tool: &str, a: &Value) -> Result<Value, String> 
             .filter(|n| selected.contains(n.id.as_str()) && !current.contains_key(n.id.as_str()))
             .cloned(),
     );
-    let mut result = json!({"baseRevision":rev,"branchRevision":other.revision,"changes":changes,"conflicts":conflicts});
+    let mut result = json!({"baseRevision":rev,"branchRevision":other.revision,"changes":changes,"combined":combined.keys().collect::<Vec<_>>(),"conflicts":conflicts});
     if a["action"] == "merge" {
         if !conflicts.is_empty()
             || a["baseRevision"] != rev
@@ -249,4 +263,49 @@ pub fn run(store: &SqliteStore, tool: &str, a: &Value) -> Result<Value, String> 
             .into();
     }
     ok_json(&result)
+}
+
+// Keep arrays and structured properties atomic. Never guess when both sides
+// change the same field or either side changes node identity.
+fn merge_fields(
+    base: &imhotep_core::Node,
+    local: &imhotep_core::Node,
+    remote: &imhotep_core::Node,
+) -> Option<imhotep_core::Node> {
+    if base.node_type != local.node_type
+        || base.node_type != remote.node_type
+        || local.locked
+        || remote.locked
+    {
+        return None;
+    }
+    let (b, l, r) = (json!(base), json!(local), json!(remote));
+    let mut out = l.clone();
+    for key in b.as_object()?.keys().chain(r.as_object()?.keys()) {
+        if b.get(key) == r.get(key) || l.get(key) == r.get(key) {
+            continue;
+        }
+        if b.get(key) != l.get(key) {
+            return None;
+        }
+        if let Some(value) = r.get(key) {
+            out[key] = value.clone()
+        } else {
+            out.as_object_mut()?.remove(key);
+        }
+    }
+    serde_json::from_value(out).ok()
+}
+#[test]
+fn merge_disjoint_edits() {
+    let base = imhotep_core::Node::new_rect("A", 0., 0., 64., 48.);
+    let mut a = base.clone();
+    a.x = 10.;
+    let mut b = base.clone();
+    b.fill = Some("#334455".into());
+    let m = merge_fields(&base, &a, &b).unwrap();
+    assert_eq!(m.x, 10.);
+    assert_eq!(m.fill, b.fill);
+    b.x = 22.;
+    assert!(merge_fields(&base, &a, &b).is_none());
 }

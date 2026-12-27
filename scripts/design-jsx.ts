@@ -23,8 +23,18 @@ const supported = new Set([
   "color",
   "preset",
   "placeholder",
+  "field",
+  "inputType",
+  "required",
+  "label",
+  "tabletGap",
+  "tabletPadding",
+  "tabletFontSize",
+  "mobileFontSize",
+  "stackAt",
 ]);
 const tags = new Map([
+  ["form", "form"],
   ["card", "article"],
   ["button", "button"],
   ["input", "input"],
@@ -100,11 +110,43 @@ export function project({
       !["stack", "fluid"].includes(String(p.responsive))
     )
       throw Error("responsive deve ser stack ou fluid");
-    for (const key of ["mobileGap", "mobilePadding"])
+    if (
+      p.stackAt != null &&
+      (p.responsive !== "stack" ||
+        !Number.isInteger(p.stackAt) ||
+        Number(p.stackAt) < 240 ||
+        Number(p.stackAt) > 1920)
+    )
+      throw Error("stackAt exige stack e largura inteira de 240 a 1920");
+    if (
+      p.inputType != null &&
+      !["text", "email", "tel", "url", "number", "password", "search"].includes(
+        String(p.inputType),
+      )
+    )
+      throw Error("Tipo de campo inválido");
+    if (p.required != null && ![0, 1].includes(Number(p.required)))
+      throw Error("required deve ser 0 ou 1");
+    if (type === "form" && parent != null) {
+      let ancestor: number | undefined = parent;
+      while (ancestor != null) {
+        const n = nodes.find((n) => n.key === ancestor);
+        if (n?.semanticTag === "form") throw Error("Não aninhe formulários");
+        ancestor = n?.parent as number | undefined;
+      }
+    }
+    const custom = [
+      "tabletGap",
+      "tabletPadding",
+      "tabletFontSize",
+      "mobileFontSize",
+      "mobileGap",
+      "mobilePadding",
+    ];
+    for (const key of custom)
       if (p[key] != null && (typeof p[key] !== "number" || Number(p[key]) < 0))
         throw Error(key + " deve ser positivo");
-    const adaptive =
-      p.responsive != null || p.mobileGap != null || p.mobilePadding != null;
+    const adaptive = p.responsive != null || custom.some((k) => p[k] != null);
     const kind = tags.has(type) ? "frame" : type;
     const content =
       children.filter((v) => typeof v === "string").join("") ||
@@ -141,7 +183,23 @@ export function project({
               layout: adaptive
                 ? {
                     responsive: true,
+                    stackAt: p.stackAt,
+                    tablet: {
+                      gap: p.tabletGap != null ? p.tabletGap + "px" : undefined,
+                      padding:
+                        p.tabletPadding != null
+                          ? p.tabletPadding + "px"
+                          : undefined,
+                      fontSize:
+                        p.tabletFontSize != null
+                          ? p.tabletFontSize + "px"
+                          : undefined,
+                    },
                     mobile: {
+                      fontSize:
+                        p.mobileFontSize != null
+                          ? p.mobileFontSize + "px"
+                          : undefined,
                       flexDirection:
                         p.responsive === "stack" ? "column" : undefined,
                       gap: p.mobileGap != null ? p.mobileGap + "px" : undefined,
@@ -153,7 +211,16 @@ export function project({
                   }
                 : undefined,
               slots: type === "button" ? { children: content } : {},
-              props: type === "input" ? { placeholder: content } : {},
+              props:
+                type === "input"
+                  ? {
+                      placeholder: content,
+                      name: p.field,
+                      type: p.inputType,
+                      required: Number(p.required) === 1,
+                      "aria-label": p.label,
+                    }
+                  : {},
             }
           : undefined,
     };

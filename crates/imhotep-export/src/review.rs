@@ -8,6 +8,7 @@ pub fn audit(source: &Document, width: Option<f64>) -> Value {
     let doc = resized.as_ref().unwrap_or(source);
     let rects = compute_layout(doc);
     let mut issues = Vec::new();
+    let mut accessibility = Vec::new();
     let mut palette = BTreeMap::<String, usize>::new();
     let mut typography = BTreeMap::<String, usize>::new();
     let mut spacing = BTreeMap::<String, usize>::new();
@@ -24,6 +25,26 @@ pub fn audit(source: &Document, width: Option<f64>) -> Value {
     let mut siblings = std::collections::HashMap::<&str, Vec<&imhotep_core::Node>>::new();
     for n in doc.nodes.iter().filter(|n| n.visible) {
         let Some(r) = rects.get(&n.id) else { continue };
+        if let Some(tag @ ("button" | "input" | "a")) = n.semantic_tag.as_deref() {
+            if r.width < 24. || r.height < 24. {
+                accessibility.push(json!({"kind":"smallTarget","nodeId":n.id,"width":r.width,"height":r.height,"minimum":24}));
+            }
+            let label = n
+                .semantic
+                .as_ref()
+                .and_then(|s| s.props.get("aria-label"))
+                .and_then(Value::as_str);
+            let has_text = doc.children_of(&n.id).iter().any(|child| {
+                child.visible && child.text.as_ref().is_some_and(|s| !s.trim().is_empty())
+            });
+            if label.is_none_or(|s| s.trim().is_empty())
+                && (tag == "input"
+                    || !has_text && n.text.as_ref().is_none_or(|s| s.trim().is_empty()))
+            {
+                accessibility
+                    .push(json!({"kind":"missingAccessibleLabel","nodeId":n.id,"tag":tag}));
+            }
+        }
         if let Some(fill) = doc.resolve_color(n, "fill").filter(|f| f != "none") {
             *palette.entry(fill).or_default() += 1;
         }
@@ -86,7 +107,7 @@ pub fn audit(source: &Document, width: Option<f64>) -> Value {
     lint.issues.truncate(250);
     let truncated = issues.len() >= 500;
     issues.truncate(500);
-    json!({"viewport":width,"lint":lint,"issues":issues,"truncated":truncated,"palette":palette,"typography":typography,"spacing":spacing})
+    json!({"viewport":width,"accessibility":accessibility,"lint":lint,"issues":issues,"truncated":truncated,"palette":palette,"typography":typography,"spacing":spacing})
 }
 pub fn text_fixes(doc: &Document) -> Vec<Operation> {
     doc.nodes

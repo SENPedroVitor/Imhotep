@@ -1,5 +1,11 @@
 # Imhotep
 
+## Studio 0.16
+
+[Downloads](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia de agentes, referências e formulários](docs/Studio-0.16.md)
+
+Em **Agentes e skills**, ative **Ao iniciar** para os clientes desejados. O MCP agora oferece um painel de referências editável a partir da aba compartilhada. O React exportado aceita formulários e pontos de quebra configuráveis.
+
 ## Studio 0.15
 
 [Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia da WebView, vetores e degradês](docs/Studio-0.15.md)

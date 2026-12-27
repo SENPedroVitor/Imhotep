@@ -69,12 +69,30 @@ pub fn component(
     });
     let mut sizes = Vec::new();
     if let Some(root) = root.filter(|_| adaptive) {
-        for w in [
+        let mut widths = vec![
             240., 320., 390., 480., 600., 601., 768., 960., 961., 1024., 1280., 1440.,
-        ]
-        .into_iter()
-        .filter(|w| *w < root.width)
-        .chain([root.width])
+        ];
+        for n in doc.nodes.iter().filter(selected) {
+            if let Some(at) = n
+                .semantic
+                .as_ref()
+                .and_then(|s| s.layout.get("stackAt")?.as_u64())
+                .filter(|v| (240..=1920).contains(v))
+            {
+                widths.extend([at as f64, at as f64 + 1.]);
+            }
+        }
+        widths.sort_by(f64::total_cmp);
+        widths.dedup();
+        if widths.len() > 76 {
+            return Err(ExportError::Svg(
+                "Limite de 32 pontos de quebra personalizados".into(),
+            ));
+        }
+        for w in widths
+            .into_iter()
+            .filter(|w| *w < root.width)
+            .chain([root.width])
         {
             sizes.push(sample(doc, root, &ids, w));
         }

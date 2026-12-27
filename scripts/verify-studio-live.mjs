@@ -1,7 +1,7 @@
 import { check } from "./update.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readdir, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -72,6 +72,84 @@ try {
     execFileSync(bin, ["--data-dir", dir, "cli", "import", file]),
   );
   assert(project.document.nodes.some((n) => n.text === "Dinâmico"));
+  // Real masked Chromium capture and native persistence, with a disposable
+  // editor mailbox standing in for an explicitly shared tab.
+  const boardProject = JSON.parse(
+    execFileSync(bin, ["--data-dir", dir, "cli", "import", file]),
+  ).id;
+  const mailbox = join(dir, "bridge");
+  const active = {
+    projectId: boardProject,
+    pageId: project.document.pages[0].id,
+    sessionId: "fixture",
+    editorOpen: true,
+    baseRevision: project.revision,
+  };
+  const rpc = Bun.spawn([bin, "--data-dir", dir, "mcp"], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  processes.push(rpc);
+  const output = new Response(rpc.stdout).text();
+  rpc.stdin.write(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 91,
+      method: "tools/call",
+      params: {
+        name: "capture_moodboard",
+        arguments: { ...active, author: "test", operationId: "mood" },
+      },
+    }) + "\n",
+  );
+  rpc.stdin.end();
+  for (const kind of ["probe", "view", "probe"]) {
+    let request;
+    for (let i = 0; i < 100; i++) {
+      request = (await readdir(mailbox).catch(() => [])).find(
+        (f) => f.startsWith(kind + "-") && f.endsWith(".json"),
+      );
+      if (request) break;
+      await Bun.sleep(25);
+    }
+    assert(request, "missing " + kind);
+    const msg = await Bun.file(join(mailbox, request)).json();
+    await rm(join(mailbox, request));
+    const reply = request.replace(
+      kind + "-",
+      kind === "view" ? "reply-" : "answer-",
+    );
+    let response = { ...active, confirmed: !!msg.frameId };
+    if (kind === "view") {
+      assert.equal(msg.project, boardProject);
+      assert.equal(msg.action, "inspect");
+      response = JSON.parse(
+        await browser({ cmd: "inspect", shared: true, docked: true }),
+      ).results;
+      assert(!JSON.stringify(response).includes("private"));
+    }
+    await writeFile(join(mailbox, "tmp-reply"), JSON.stringify(response));
+    await rename(join(mailbox, "tmp-reply"), join(mailbox, reply));
+  }
+  const receipt = JSON.parse((await output).trim());
+  assert(!receipt.result.isError, receipt.result.content[0].text.slice(0, 200));
+  const saved = JSON.parse(receipt.result.content[0].text);
+  assert(saved.saved && saved.editorConfirmed);
+  const pngPath = join(dir, "board.png");
+  execFileSync(bin, [
+    "--data-dir",
+    dir,
+    "cli",
+    "render",
+    boardProject,
+    "--frame-id",
+    saved.frameId,
+    "--out",
+    pngPath,
+  ]);
+  assert((await Bun.file(pngPath).size) > 3000);
+  console.log("Chromium → capture_moodboard → projeto → PNG OK");
   const token = randomUUID();
   const bridge = worker("studio-http", {
     IMHOTEP_ALLOW_EDITS: "0",
@@ -90,6 +168,7 @@ try {
   assert(list.result.tools.some((t) => t.name === "get_active_canvas"));
   assert(!list.result.tools.some((t) => t.name === "draw_on_canvas"));
   assert(!list.result.tools.some((t) => t.name === "deliver_screen"));
+  assert(!list.result.tools.some((t) => t.name === "capture_moodboard"));
   const blocked = await fetch(url, {
     method: "POST",
     headers,

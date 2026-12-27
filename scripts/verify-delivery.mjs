@@ -340,6 +340,10 @@ try {
         encoding: "utf8",
       });
     assert.match(launch("cli", "projects"), /8\.8\.8/);
+    await rm(join(base, "versions/v8.8.8/engine/bun"));
+    assert.match(launch("cli", "projects"), /Test/);
+    await writeFile(join(base, "versions/current"), "bad");
+    assert.match(launch("cli", "projects"), /Test/);
     launch("rollback");
     assert.match(launch("cli", "projects"), /Test/);
     console.log(

@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 
 pub fn tools() -> [Value; 2] {
     [
-        json!({"name":"design_jsx","description":"OpenPencil JSX. Send cumulative chunks on every call with same operationId and baseRevision. preview (default) is transient, cancel clears, commit saves one validated revision. Root Frame. Children Frame, Rectangle, Ellipse, Text, Button, Input, Navigation, Card, Avatar. Literal attributes only. Use responsive='stack' with layout='horizontal' to stack at 600px, mobileGap={12}, mobilePadding={16} or responsive='fluid' for vertical layouts. Example: <Frame width={390} height={500} layout=\"vertical\"><Text>Hello</Text></Frame>","inputSchema":{"type":"object","required":["projectId","author","operationId","baseRevision"],"properties":{
+        json!({"name":"design_jsx","description":"OpenPencil JSX. Send cumulative chunks on every call with same operationId and baseRevision. preview (default) is transient, cancel clears, commit saves one validated revision. Root Frame. Children Frame, Rectangle, Ellipse, Text, Button, Form, Input, Navigation, Card, Avatar. Give Input field, label, inputType and required={1}. Use stackAt={800}, tabletGap, tabletPadding, tabletFontSize, mobileFontSize for custom breakpoints. Literal attributes only. Use responsive='stack' with layout='horizontal' to stack at 600px, mobileGap={12}, mobilePadding={16} or responsive='fluid' for vertical layouts. Example: <Frame width={390} height={500} layout=\"vertical\"><Text>Hello</Text></Frame>","inputSchema":{"type":"object","required":["projectId","author","operationId","baseRevision"],"properties":{
           "projectId":{"type":"string"},"author":{"type":"string"},"baseRevision":{"type":"integer"},"operationId":{"type":"string"},"pageId":{"type":"string"},"mode":{"enum":["preview","commit","cancel"]},"chunks":{"type":"array","items":{"type":"string"},"maxItems":64}
         }}}),
         json!({"name":"compare_frames","description":"Desigma: compare two PNG renders of frames in this project. Strict pixel counts, SSIM and anti-aliasing estimate.","inputSchema":{"type":"object","required":["projectId","referenceId","actualId"],"properties":{"projectId":{"type":"string"},"referenceId":{"type":"string"},"actualId":{"type":"string"}}}}),
@@ -124,6 +124,13 @@ pub(crate) fn invoke(name: &str, request: &Value) -> Result<Value, String> {
 }
 
 pub fn draw(store: &SqliteStore, args: &Value) -> Result<Value, String> {
+    draw_layers(store, args, None)
+}
+pub(super) fn draw_layers(
+    store: &SqliteStore,
+    args: &Value,
+    board: Option<Value>,
+) -> Result<Value, String> {
     let pid = args["projectId"].as_str().ok_or("projectId")?;
     let op = args["operationId"].as_str().ok_or("operationId")?;
     if op.is_empty()
@@ -161,7 +168,10 @@ pub fn draw(store: &SqliteStore, args: &Value) -> Result<Value, String> {
     if !record.document.pages.iter().any(|p| p.id == page) {
         return Err("Página inexistente".into());
     }
-    let parsed = parse(&args["chunks"], mode == "commit")?;
+    let parsed = match board {
+        Some(layers) => layers,
+        None => parse(&args["chunks"], mode == "commit")?,
+    };
     let mut ops = Vec::new();
     let mut nodes = vec![];
     for item in parsed["nodes"].as_array().ok_or("Sem camadas")? {

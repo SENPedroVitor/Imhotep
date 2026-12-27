@@ -53,7 +53,13 @@ tree.iterate({
       if (attrs.has(text(key))) throw Error("Atributo duplicado");
       attrs.set(text(key), a);
     }
-    if (!attrs.has("variant") && !attrs.has("data-imhotep-id")) return;
+    if (
+      !attrs.has("data-imhotep-id") &&
+      !["variant", "size", "tone", "intent", "state", "color"].some((key) =>
+        attrs.has(key),
+      )
+    )
+      return;
     function range(key: string) {
       const attr = attrs.get(key);
       const expr = attr?.getChild("JSXEscape");
@@ -82,6 +88,10 @@ tree.iterate({
     const inst = found[0];
     seen.add(inst.id);
     const current = axes(inst.variant);
+    if (!id && ![...current.keys()].some((k) => attrs.has(k))) {
+      seen.delete(inst.id);
+      return;
+    }
     const values = new Map([...current.keys()].map((k) => [k, literal(k)]));
     const value =
       current.size === 1 && current.has("variant")

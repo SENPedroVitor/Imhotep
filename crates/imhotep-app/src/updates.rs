@@ -64,8 +64,13 @@ pub fn install(data: &Path, rollback: bool) -> Result<()> {
 }
 pub fn launch(data: &Path) -> Result<()> {
     let root = root()?;
-    let Some(tag) = version(&root)? else {
-        return Ok(());
+    let tag = match version(&root) {
+        Ok(Some(tag)) => tag,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            eprintln!("Atualização ignorada, iniciando a versão base: {e}");
+            return Ok(());
+        }
     };
     let folder = root.join("versions").join(tag);
     let exe = folder.join(if cfg!(windows) {
@@ -73,8 +78,20 @@ pub fn launch(data: &Path) -> Result<()> {
     } else {
         "imhotep"
     });
-    if !exe.is_file() || !folder.join("engine/scripts/studio-http.mjs").is_file() {
-        return Err("Pacote incompleto. Execute rollback.".into());
+    if !exe.is_file()
+        || !folder.join("engine/scripts/studio-http.mjs").is_file()
+        || !folder
+            .join(if cfg!(windows) {
+                "engine/bun.exe"
+            } else {
+                "engine/bun"
+            })
+            .is_file()
+    {
+        eprintln!(
+            "Pacote incompleto. Iniciando versão base. Use rollback para desativar a atualização."
+        );
+        return Ok(());
     }
     let mut command = Command::new(exe);
     command

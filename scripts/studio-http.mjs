@@ -60,6 +60,7 @@ const permissions = (write) =>
           "apply_extension",
           "frame_claim",
           "browser_view",
+          "capture_moodboard",
           "repair_text",
           "edit_vector",
           "copy_component",
@@ -223,7 +224,11 @@ const server = Bun.serve({
               "restore_revision",
               "update_avatar",
             ].includes(tool.name),
-            openWorldHint: tool.name === "search_pinterest",
+            openWorldHint: [
+              "browser_view",
+              "search_pinterest",
+              "capture_moodboard",
+            ].includes(tool.name),
           };
           if (provider)
             tool.securitySchemes = [

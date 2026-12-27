@@ -25,6 +25,11 @@ pub fn viewport(source: &Document, width: f64) -> Document {
     let mut doc = source.clone();
     for n in &mut doc.nodes {
         let Some(s) = &n.semantic else { continue };
+        if let Some(limit) = s.layout.get("stackAt").and_then(|v| v.as_u64()) {
+            if width <= limit as f64 {
+                n.layout = Some(LayoutMode::Vertical);
+            }
+        }
         for i in 0..3 {
             let read = |key: &str| {
                 match i {
@@ -44,7 +49,7 @@ pub fn viewport(source: &Document, width: f64) -> Document {
             if let Some(v) = read("fontSize").and_then(|v| size(v, width)) {
                 n.font_size = Some(v)
             }
-            if read("flexDirection") == Some("column") {
+            if read("flexDirection") == Some("column") && !s.layout.contains_key("stackAt") {
                 n.layout = Some(LayoutMode::Vertical)
             }
         }

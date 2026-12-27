@@ -12,6 +12,7 @@ export const DESIGN_JSX_ELEMENTS = [
   "Ellipse",
   "Button",
   "Input",
+  "Form",
   "Card",
   "Navigation",
   "Avatar",

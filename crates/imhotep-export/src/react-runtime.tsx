@@ -29,12 +29,14 @@ type Props = {
   events?: EventTarget;
   state?: "idle" | "thinking" | "working" | "waiting" | "blocked" | "done";
   play?: boolean;
+  onSubmit?: (formId: string, fields: FormData) => void;
   onNavigate?: (target: string, action: string) => void;
 };
 export default function Design({
   state: controlled,
   events,
   play = true,
+  onSubmit,
   onNavigate,
 }: Props = {}) {
   const [agent, setAgent] = React.useState<Props["state"]>();
@@ -222,7 +224,16 @@ export default function Design({
   }, [play, onNavigate, events]);
 
   return (
-    <div ref={host} style={{ width: "100%", position: "relative" }}>
+    <div
+      ref={host}
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.target;
+        if (form instanceof HTMLFormElement)
+          onSubmit?.(form.dataset.nodeId ?? "", new FormData(form));
+      }}
+      style={{ width: "100%", position: "relative" }}
+    >
       {/* layers */}
     </div>
   );

@@ -451,8 +451,25 @@ fn render_jsx(
         let placeholder = get("placeholder")
             .or_else(|| hint.and_then(|n| n.text.as_deref()))
             .unwrap_or_default();
-        let label = get("aria-label").unwrap_or(placeholder);
-        let name = get("name").unwrap_or_default();
+        let label = get("aria-label")
+            .filter(|v| !v.is_empty())
+            .or_else(|| (!placeholder.is_empty()).then_some(placeholder))
+            .unwrap_or(&node.name);
+        let kind = get("type")
+            .filter(|v| {
+                matches!(
+                    *v,
+                    "text" | "email" | "tel" | "url" | "number" | "password" | "search"
+                )
+            })
+            .unwrap_or("text");
+        let required =
+            if props.is_some_and(|p| p.get("required").and_then(|v| v.as_bool()) == Some(true)) {
+                "required"
+            } else {
+                ""
+            };
+        let name = get("name").unwrap_or(&node.id);
         if let Some(n) = hint {
             let font = serde_json::to_string(n.font_family.as_deref().unwrap_or("Inter")).unwrap();
             let fs = doc.resolve_number(n, "fontSize").unwrap_or(16.);
@@ -464,7 +481,7 @@ fn render_jsx(
             style_entries.push(format!("paddingLeft: {}, fontSize: {fs}, fontFamily: {font}, fontWeight: {}, color: {color}",n.x,n.font_weight.unwrap_or(400)));
         }
         let props = format!(
-            "placeholder={{{}}} aria-label={{{}}} name={{{}}}",
+            "type=\"{kind}\" {required} placeholder={{{}}} aria-label={{{}}} name={{{}}}",
             serde_json::to_string(placeholder).unwrap(),
             serde_json::to_string(label).unwrap(),
             serde_json::to_string(name).unwrap()

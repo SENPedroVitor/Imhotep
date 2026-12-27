@@ -50,6 +50,7 @@ pub(super) enum HubMsg {
     Point(iced::Point),
     Size(iced::Size),
     Connect(String),
+    AutoConnect(String),
     Copy(String),
     Skill(usize),
     Ready(String),
@@ -102,6 +103,10 @@ pub(super) struct Hub {
     note: String,
     client: String,
     skill: usize,
+    auto: Vec<String>,
+    first_scan: bool,
+    next_scan: Instant,
+    registration: Option<mpsc::Receiver<String>>,
     agents: Vec<String>,
     agent: String,
     prompt: String,
@@ -301,6 +306,14 @@ fn configure(which: String, data: PathBuf) -> String {
             return "Outra configuração foi preservada. Execute imhotep codex para usar esta instalação na sessão.".into();
         }
     }
+    if which == "claude"
+        && Command::new("claude")
+            .args(["mcp", "get", "imhotep"])
+            .output()
+            .is_ok_and(|r| r.status.success())
+    {
+        return "Servidor Imhotep existente no Claude preservado.".into();
+    }
     let mut cmd = Command::new(&which);
     if which == "codex" {
         cmd.args(["mcp", "add", "imhotep", "--"]);
@@ -381,6 +394,13 @@ impl Hub {
             note: String::new(),
             client: "Aguardando cliente MCP".into(),
             agent: clients().into_iter().next().unwrap_or_default(),
+            auto: fs::read(data.join("auto-clients.json"))
+                .ok()
+                .and_then(|s| serde_json::from_slice::<Vec<String>>(&s).ok())
+                .unwrap_or_default(),
+            first_scan: true,
+            next_scan: Instant::now(),
+            registration: None,
             agents: clients(),
             prompt: String::new(),
             running: false,
@@ -512,6 +532,40 @@ impl StudioApp {
     pub(super) fn hub_tick(&mut self) {
         let dir = self.data_dir.join("bridge");
         let h = &mut self.hub;
+        if let Some(rx) = &h.registration {
+            match rx.try_recv() {
+                Ok(note) => {
+                    h.note = note;
+                    h.registration = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => h.registration = None,
+                _ => {}
+            }
+        }
+        if Instant::now() >= h.next_scan && h.registration.is_none() {
+            let first = std::mem::take(&mut h.first_scan);
+            let found = clients();
+            let add: Vec<_> = found
+                .iter()
+                .filter(|n| h.auto.contains(n) && (first || !h.agents.contains(n)))
+                .cloned()
+                .collect();
+            h.agents = found;
+            h.next_scan = Instant::now() + std::time::Duration::from_secs(30);
+            if !add.is_empty() {
+                let (tx, rx) = mpsc::channel();
+                h.registration = Some(rx);
+                let data = self.data_dir.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(
+                        add.into_iter()
+                            .map(|name| configure(name, data.clone()))
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    );
+                });
+            }
+        }
         if h.screen == 4 && h.replay.is_some_and(|t| t.elapsed().as_millis() >= 900) {
             if h.moment + 1 < h.timeline.len() {
                 h.replay = Some(Instant::now());
@@ -1186,6 +1240,31 @@ impl StudioApp {
                 h.note = "Configuração copiada".into();
                 return iced::clipboard::write(s);
             }
+            AutoConnect(name) => {
+                if !h.agents.contains(&name) {
+                    return Task::none();
+                }
+                let mut list = h.auto.clone();
+                let enabling = !list.contains(&name);
+                if enabling {
+                    list.push(name.clone())
+                } else {
+                    list.retain(|n| n != &name)
+                }
+                if let Err(e) = fs::write(
+                    self.data_dir.join("auto-clients.json"),
+                    json!(list).to_string(),
+                ) {
+                    h.note = format!("Falha ao salvar preferência: {e}");
+                } else {
+                    h.auto = list;
+                    if enabling {
+                        return self.hub_event(Connect(name));
+                    }
+                    h.note =
+                        "Registro automático desativado. Configuração atual preservada.".into();
+                }
+            }
             Connect(s) => {
                 let data = self.data_dir.clone();
                 h.note = "Registrando servidor MCP…".into();
@@ -1587,6 +1666,16 @@ impl StudioApp {
                         row![
                             text(format!("{}   •   disponível no PATH", agent)).size(15),
                             space::horizontal(),
+                            pill(
+                                if h.auto.contains(agent) {
+                                    "Automático ✓"
+                                } else {
+                                    "Ao iniciar"
+                                },
+                                AutoConnect(agent.clone()),
+                                p,
+                                h.auto.contains(agent)
+                            ),
                             pill("Registrar MCP", a, p, true)
                         ]
                         .align_y(Alignment::Center),

@@ -37,6 +37,16 @@ struct Args {
 enum Command {
     /// Inicia o servidor MCP stdio nativo em Rust (compatível com Claude Code, Codex, Antigravity)
     Mcp,
+    /// Encaminha MCP para um host já configurado no OpenSSH.
+    McpSsh {
+        /// Alias do ~/.ssh/config com autenticação não interativa.
+        host: String,
+        /// Caminho remoto sem espaços, ou nome no PATH.
+        #[arg(long, default_value = "imhotep")]
+        binary: String,
+        #[arg(long)]
+        remote_data: Option<String>,
+    },
     /// Inicia a ponte MCP HTTP local autenticada.
     Bridge,
     /// Instala a última release verificada em paralelo na distribuição portátil.
@@ -146,6 +156,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("Falha ao executar Codex".into());
             }
         }
+        Some(Command::McpSsh {
+            host,
+            binary,
+            remote_data,
+        }) => {
+            let cmd = remote_args(&host, &binary, remote_data.as_deref())?;
+            let status = std::process::Command::new("ssh").args(cmd).status()?;
+            if !status.success() {
+                return Err("A sessão SSH do Imhotep foi encerrada com erro".into());
+            }
+        }
         Some(Command::Mcp) => {
             imhotep_mcp::run_stdio_server(&data_dir)?;
         }
@@ -211,4 +232,54 @@ fn backup_session(data: &std::path::Path) -> Result<(), Box<dyn std::error::Erro
         std::fs::remove_file(old.path())?
     }
     Ok(())
+}
+
+fn remote_args(host: &str, binary: &str, data: Option<&str>) -> Result<Vec<String>, String> {
+    let safe = |s: &str, extra: &str| {
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || extra.as_bytes().contains(&c))
+    };
+    if !safe(host, "._-") || !safe(binary, "._-/:") || data.is_some_and(|d| !safe(d, "._-/:")) {
+        return Err("Use um alias SSH salvo e caminhos sem espaços ou caracteres de shell.".into());
+    }
+    let mut args = [
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+        host,
+        binary,
+    ]
+    .map(String::from)
+    .to_vec();
+    if let Some(data) = data {
+        args.extend(["--data-dir".into(), data.into()]);
+    }
+    args.push("mcp".into());
+    Ok(args)
+}
+#[test]
+fn remote_transport_accepts_only_configured_alias_syntax() {
+    assert!(remote_args("-V", "imhotep", None).is_err());
+    assert!(remote_args("vm", "imhotep", Some("/bad;path")).is_err());
+    let args = remote_args("studio-vm", "/opt/imhotep", Some("/tmp/data")).unwrap();
+    assert_eq!(
+        &args[args.len() - 5..],
+        [
+            "studio-vm",
+            "/opt/imhotep",
+            "--data-dir",
+            "/tmp/data",
+            "mcp"
+        ]
+    );
 }
