@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 imhotep-core = { path = "../imhotep-core" }
+imhotep-export = { path = "../imhotep-export" }
 imhotep-layout = { path = "../imhotep-layout" }
 iced.workspace = true
 vello.workspace = true

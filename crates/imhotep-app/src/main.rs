@@ -23,6 +23,9 @@ struct Args {
     /// Arquivo a importar ao abrir o editor
     #[arg(long,num_args=0..=1)]
     open: Option<PathBuf>,
+    /// Use o canvas por software sem aceleração gráfica.
+    #[arg(long)]
+    software: bool,
     /// Abra uma referência HTTP(S) no painel WebView privado.
     #[arg(long, conflicts_with = "open")]
     web: Option<String>,
@@ -154,6 +157,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Err(e) = backup_session(&data_dir) {
                     eprintln!("Falha no backup de início: {e}");
                 }
+            }
+            use imhotep_canvas::GraphicsMode;
+            let mode = if args.software {
+                GraphicsMode::Software
+            } else if cfg!(windows) && std::env::var_os("ICED_BACKEND").is_none() {
+                imhotep_canvas::graphics_mode()
+            } else {
+                GraphicsMode::Hardware
+            };
+            match mode {
+                GraphicsMode::Software => std::env::set_var("ICED_BACKEND", "tiny-skia"),
+                GraphicsMode::CpuStages if std::env::var_os("IMHOTEP_VELLO_CPU").is_none() => {
+                    std::env::set_var("IMHOTEP_VELLO_CPU", "1")
+                }
+                _ => {}
             }
             ui::run_studio(data_dir, args.open, args.web)?;
         }

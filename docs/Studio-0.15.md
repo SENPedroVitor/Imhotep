@@ -8,6 +8,10 @@ O Windows requer o WebView2 Runtime. O Linux requer X11 ou XWayland, Python 3 co
 
 Para abrir uma referência na inicialização, use `imhotep --web https://www.pinterest.com/`. Acesso a conteúdo, autenticação e bloqueios dependem do site. O agente não recebe a sessão privada pelo MCP.
 
+## Compatibilidade gráfica
+
+No Windows, se apenas um adaptador gráfico por software estiver disponível, o editor ativa os estágios de CPU do Vello. Sem adaptadores compatíveis, usa um canvas por software. Para escolher este último manualmente, inicie o executável com `--software`. O modo usa o renderizador SVG do exportador, com seleção e edição no canvas. Prévia de animação, réguas e efeitos interativos avançados dependem do modo Vello.
+
 ## Formas e cores
 
 - Selecione duas formas desbloqueadas do mesmo grupo. Na barra inferior, escolha **Unir**, **Subtrair**, **Intersectar** ou **Excluir interseção**. Na subtração, a ordem das camadas define a primeira forma.

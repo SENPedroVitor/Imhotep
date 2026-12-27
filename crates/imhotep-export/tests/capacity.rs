@@ -35,3 +35,21 @@ fn document_capacity_roundtrip_layout_and_export() {
     over.nodes.push(Node::new_rect("Extra", 0., 0., 10., 10.));
     assert!(validate_document(over).is_err());
 }
+
+#[test]
+fn software_viewport_respects_camera_and_page() {
+    use imhotep_export::png::viewport_rgba;
+    let mut doc = Document::blank("CPU");
+    let n = &mut doc.nodes[0];
+    n.radius = None;
+    n.fill = Some("#123456".into());
+    let page = n.page_id.clone().unwrap();
+    let rects = imhotep_layout::compute_layout(&doc);
+    let camera = [4., 4., 2.];
+    let rgba = viewport_rgba(&doc, &page, &rects, [16, 16], camera, false).unwrap();
+    assert_eq!(&rgba[..4], &[236, 234, 228, 255]);
+    assert_eq!(&rgba[1020..], &[18, 52, 86, 255]);
+    let empty = viewport_rgba(&doc, "other", &rects, [16, 16], camera, true).unwrap();
+    assert_eq!(&empty[1020..], &[10, 10, 9, 255]);
+    assert!(viewport_rgba(&doc, &page, &rects, [u32::MAX, u32::MAX], camera, true).is_err());
+}

@@ -88,7 +88,7 @@ pub fn render_svg_body(doc: &Document, frame_id: Option<&str>) -> String {
     )
 }
 
-fn render_node_svg(
+pub(crate) fn render_node_svg(
     doc: &Document,
     node: &Node,
     rects: &HashMap<String, ComputedRect>,
