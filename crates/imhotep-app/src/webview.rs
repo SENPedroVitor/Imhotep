@@ -162,7 +162,15 @@ impl Host {
     fn new(raw: RawWindowHandle, rect: [i32; 4]) -> Result<Self, String> {
         // Called on the Iced event thread while the owning window handle is borrowed.
         let parent = unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) };
-        wry::WebViewBuilder::new()
+        // Keep runtime metadata out of portable packages and read-only installs.
+        let profile = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("Imhotep")
+            .join("WebView2");
+        std::fs::create_dir_all(&profile).map_err(|e| format!("Perfil WebView2: {e}"))?;
+        let mut context = wry::WebContext::new(Some(profile));
+        wry::WebViewBuilder::new_with_web_context(&mut context)
             .with_bounds(bounds(rect))
             .with_incognito(true)
             .with_navigation_handler(|url| {
