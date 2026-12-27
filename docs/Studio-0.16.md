@@ -20,6 +20,8 @@ O OpenSSH precisa reconhecer o host e autenticar sem interação. A conexão com
 
 O modo WebView permanece privado. Use search_pinterest para pesquisa quando o site permitir. O agente pode capturar a área visível compartilhada. Uma captura não reproduz os componentes funcionais do site.
 
+![Painel criado pelo MCP no editor Linux a partir de uma página local compartilhada no navegador lateral](media/referencias-0.16.png)
+
 ## Formulários e responsividade
 
 Envie um Frame como o exemplo a design_jsx ou deliver_screen.
