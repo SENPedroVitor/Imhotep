@@ -1,5 +1,9 @@
 # Studio 0.15
 
+![Quadro Resumo fiscal selecionado no editor Linux com o cursor do Codex e o inspetor de preenchimento](media/codex-studio-0.15.png)
+
+O teste chamou o MCP pelo Codex app-server com o editor aberto no Linux. O editor confirmou a seleção do quadro de 390 × 390 px e o cliente recuperou o PNG. O teste usa um desenho predefinido em JSX para conferir o caminho entre o cliente e o canvas.
+
 ## Referências ao lado do canvas
 
 Abra o navegador no editor. Em **WebView**, digite uma URL, clique em **Abrir** e interaja diretamente com a página. O endereço acompanha a navegação quando você não está digitando. Use **Captura** para voltar à sessão de pesquisa que pode ser compartilhada com o agente. As duas sessões são independentes. Trocar de modo desativa o compartilhamento. A WebView usa uma sessão privada e bloqueia novas janelas e downloads.
