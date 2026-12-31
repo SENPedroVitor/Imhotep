@@ -15,3 +15,4 @@ resvg.workspace = true
 tiny-skia.workspace = true
 base64.workspace = true
 kurbo.workspace = true
+cosmic-text.workspace = true

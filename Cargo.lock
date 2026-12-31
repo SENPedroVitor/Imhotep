@@ -2347,6 +2347,7 @@ name = "imhotep-export"
 version = "0.16.0"
 dependencies = [
  "base64",
+ "cosmic-text",
  "desigma-diff",
  "image",
  "imhotep-core",

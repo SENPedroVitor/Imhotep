@@ -28,6 +28,11 @@ fn raster(
     edge: u32,
     fit: bool,
 ) -> ExportResult<Vec<u8>> {
+    if let Some(fid) = frame_id {
+        if doc.node(fid).is_none() {
+            return Err(ExportError::MissingNode(fid.to_string()));
+        }
+    }
     let svg_str = render_svg_body(doc, frame_id);
 
     let tree = parse_tree(&svg_str)?;

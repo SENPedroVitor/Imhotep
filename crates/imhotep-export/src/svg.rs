@@ -4,8 +4,10 @@ use std::fmt::Write as _;
 use imhotep_core::icons::icon_svg;
 use imhotep_core::shapes::node_local_path;
 use imhotep_core::vector::serialize_svg_path;
-use imhotep_core::{BlendMode, Document, Effect, Node, NodeType, Paint};
+use imhotep_core::{BlendMode, Document, Effect, Node, NodeType, Paint, StrokeStyle};
 use imhotep_layout::{compute_layout, ComputedRect};
+
+use crate::text::wrap_text_lines;
 
 pub fn escape_xml(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -45,10 +47,15 @@ pub fn render_svg_body(doc: &Document, frame_id: Option<&str>) -> String {
             (0.0, 0.0, 800.0, 600.0, Vec::new())
         }
     } else {
+        let page = doc.pages.first().map(|p| p.id.as_str()).unwrap_or("page-1");
         let roots: Vec<&Node> = doc
             .nodes
             .iter()
-            .filter(|n| n.parent_id.is_none() && n.visible)
+            .filter(|n| {
+                n.parent_id.is_none()
+                    && n.visible
+                    && n.page_id.as_deref().unwrap_or("page-1") == page
+            })
             .collect();
         if roots.is_empty() {
             (0.0, 0.0, 800.0, 600.0, roots)
@@ -116,21 +123,30 @@ pub(crate) fn render_node_svg(
         }
     }
 
-    let opacity_attr = node
-        .opacity
-        .map(|o| format!(r#" opacity="{o:.3}""#))
-        .unwrap_or_default();
-
-    let blend_style = match node.blend_mode {
-        BlendMode::Normal => String::new(),
-        other => {
-            let css_mode = serde_json::to_string(&other)
-                .unwrap_or_else(|_| "\"normal\"".into())
-                .trim_matches('"')
-                .to_string();
-            format!(r#" style="mix-blend-mode:{css_mode}""#)
-        }
-    };
+    let opacity = node.opacity.unwrap_or(1.0);
+    let needs_composite = opacity < 0.999 || node.blend_mode != BlendMode::Normal;
+    if needs_composite {
+        let opacity_attr = if opacity < 0.999 {
+            format!(r#" opacity="{opacity:.3}""#)
+        } else {
+            String::new()
+        };
+        let blend_style = match node.blend_mode {
+            BlendMode::Normal => String::new(),
+            other => {
+                let css_mode = serde_json::to_string(&other)
+                    .unwrap_or_else(|_| "\"normal\"".into())
+                    .trim_matches('"')
+                    .to_string();
+                format!(r#" style="mix-blend-mode:{css_mode}""#)
+            }
+        };
+        let _ = write!(
+            body,
+            r#"<g data-composite-id="{}"{opacity_attr}{blend_style}>"#,
+            escape_xml(&node.id)
+        );
+    }
 
     let mut filters = String::new();
     let mut layers = String::new();
@@ -169,7 +185,7 @@ pub(crate) fn render_node_svg(
             r#"<feMerge>{layers}<feMergeNode in="SourceGraphic"/></feMerge>"#
         );
     }
-    for eff in &node.effects {
+    for (i, eff) in node.effects.iter().enumerate() {
         if let Effect::LayerBlur {
             radius,
             visible: true,
@@ -177,8 +193,24 @@ pub(crate) fn render_node_svg(
         {
             let _ = write!(
                 filters,
-                r#"<feGaussianBlur stdDeviation="{}"/>"#,
+                r#"<feGaussianBlur stdDeviation="{}" result="blur{i}"/>"#,
                 radius / 2.
+            );
+        }
+        if let Effect::InnerShadow {
+            x,
+            y,
+            blur,
+            color,
+            visible: true,
+            ..
+        } = eff
+        {
+            let _ = write!(
+                filters,
+                r#"<feOffset dx="{x}" dy="{y}" result="innerOff{i}"/><feGaussianBlur in="innerOff{i}" stdDeviation="{}" result="innerBlur{i}"/><feComposite in="innerBlur{i}" in2="SourceAlpha" operator="arithmetic" k2="-1" k3="1" result="innerInv{i}"/><feFlood flood-color="{}" result="innerColor{i}"/><feComposite in="innerColor{i}" in2="innerInv{i}" operator="in" result="inner{i}"/><feComposite in="inner{i}" in2="SourceGraphic" operator="over" result="innerOver{i}"/>"#,
+                blur / 2.,
+                escape_xml(color)
             );
         }
     }
@@ -194,25 +226,22 @@ pub(crate) fn render_node_svg(
     }
 
     let fills = node.effective_fills(doc);
-    let fill_attr = if let Some(first) = fills.iter().find(|p| is_paint_visible(p)) {
+    let visible_fills: Vec<&Paint> = fills.iter().filter(|p| is_paint_visible(p)).collect();
+    let fill_attr = if let Some(first) = visible_fills.first() {
         paint_to_svg_attr(first, defs, def_counter, r.width, r.height)
     } else {
         "none".to_string()
     };
 
     let strokes = node.effective_strokes(doc);
-    let (stroke_attr, stroke_w) = if let Some(st) = strokes.first() {
-        (
-            paint_to_svg_attr(&st.paint, defs, def_counter, r.width, r.height),
-            st.width,
-        )
-    } else {
-        ("none".to_string(), 0.0)
-    };
+    let visible_strokes: Vec<&StrokeStyle> = strokes
+        .iter()
+        .filter(|st| is_paint_visible(&st.paint) && st.width > 0.0)
+        .collect();
 
     let _ = write!(
         body,
-        r#"<g data-node-id="{}" transform="{}"{opacity_attr}{blend_style}{filter_attr}>"#,
+        r#"<g data-node-id="{}" transform="{}"{filter_attr}>"#,
         escape_xml(&node.id),
         transforms.join(" ")
     );
@@ -220,61 +249,100 @@ pub(crate) fn render_node_svg(
     match node.node_type {
         NodeType::Frame | NodeType::Rectangle => {
             let rad = doc.resolve_number(node, "radius").unwrap_or(0.0);
-            let _ = write!(
+            emit_paint_layers(
                 body,
-                r#"<rect width="{:.2}" height="{:.2}" rx="{rad:.2}" ry="{rad:.2}" fill="{fill_attr}" stroke="{stroke_attr}" stroke-width="{stroke_w:.2}"/>"#,
-                r.width, r.height
+                defs,
+                def_counter,
+                r.width,
+                r.height,
+                &visible_fills,
+                &visible_strokes,
+                |body, fill, stroke, stroke_w, extra| {
+                    let _ = write!(
+                        body,
+                        r#"<rect width="{:.2}" height="{:.2}" rx="{rad:.2}" ry="{rad:.2}" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_w:.2}"{extra}/>"#,
+                        r.width, r.height
+                    );
+                },
             );
         }
         NodeType::Ellipse => {
-            let _ = write!(
+            emit_paint_layers(
                 body,
-                r#"<ellipse cx="{:.2}" cy="{:.2}" rx="{:.2}" ry="{:.2}" fill="{fill_attr}" stroke="{stroke_attr}" stroke-width="{stroke_w:.2}"/>"#,
-                r.width / 2.0,
-                r.height / 2.0,
-                r.width / 2.0,
-                r.height / 2.0
+                defs,
+                def_counter,
+                r.width,
+                r.height,
+                &visible_fills,
+                &visible_strokes,
+                |body, fill, stroke, stroke_w, extra| {
+                    let _ = write!(
+                        body,
+                        r#"<ellipse cx="{:.2}" cy="{:.2}" rx="{:.2}" ry="{:.2}" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_w:.2}"{extra}/>"#,
+                        r.width / 2.0,
+                        r.height / 2.0,
+                        r.width / 2.0,
+                        r.height / 2.0
+                    );
+                },
             );
         }
         NodeType::Line | NodeType::Arrow | NodeType::Polygon | NodeType::Star | NodeType::Path => {
             let path = node_local_path(node, r.width, r.height);
             let d = serialize_svg_path(&path);
-            let _ = write!(
+            emit_paint_layers(
                 body,
-                r#"<path d="{}" fill="{fill_attr}" stroke="{stroke_attr}" stroke-width="{stroke_w:.2}" stroke-linecap="round" stroke-linejoin="round"/>"#,
-                escape_xml(&d)
+                defs,
+                def_counter,
+                r.width,
+                r.height,
+                &visible_fills,
+                &visible_strokes,
+                |body, fill, stroke, stroke_w, extra| {
+                    let _ = write!(
+                        body,
+                        r#"<path d="{}" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_w:.2}" stroke-linecap="round" stroke-linejoin="round"{extra}/>"#,
+                        escape_xml(&d)
+                    );
+                },
             );
         }
         NodeType::Text => {
             let fs = doc.resolve_number(node, "fontSize").unwrap_or(16.0);
             let fam = node.font_family.as_deref().unwrap_or("Inter");
             let fw = node.font_weight.unwrap_or(400);
-            let text_fill = if fill_attr == "none" {
-                "#181920"
+            let paints: Vec<&Paint> = if visible_fills.is_empty() {
+                Vec::new()
             } else {
-                &fill_attr
+                visible_fills.clone()
             };
             let content = node.text.as_deref().unwrap_or("");
-            let line_h = fs * 1.35;
             let (tx, ty) = imhotep_layout::responsive::cell_origin(node, r.height, fs);
-            for (li, line) in content.lines().enumerate() {
-                let ly = ty + fs + (li as f64) * line_h;
+            let (lines, _) = wrap_text_lines(content, fs, fw, fam, r.width);
+            let text_paints: Vec<String> = if paints.is_empty() {
+                vec!["#181920".into()]
+            } else {
+                paints
+                    .iter()
+                    .map(|p| paint_to_svg_attr(p, defs, def_counter, r.width, r.height))
+                    .collect()
+            };
+            for text_fill in text_paints {
                 let _ = write!(
                     body,
-                    r#"<text x="{tx}" y="{ly:.2}" font-family="{}" font-size="{fs:.2}" font-weight="{fw}" fill="{text_fill}">{}</text>"#,
-                    escape_xml(fam),
-                    if let Some(phrase) = node.emphasis() {
-                        line.split(phrase)
-                            .map(escape_xml)
-                            .collect::<Vec<_>>()
-                            .join(&format!(
-                                "<tspan font-weight=\"700\">{}</tspan>",
-                                escape_xml(phrase)
-                            ))
-                    } else {
-                        escape_xml(line)
-                    }
+                    r#"<text font-family="{}" font-size="{fs:.2}" font-weight="{fw}" fill="{text_fill}" text-anchor="start">"#,
+                    escape_xml(fam)
                 );
+                for line in &lines {
+                    let inner = emphasize_line(&line.text, node.emphasis());
+                    let _ = write!(
+                        body,
+                        r#"<tspan x="{:.2}" y="{:.2}">{inner}</tspan>"#,
+                        tx + line.x,
+                        ty + line.y
+                    );
+                }
+                body.push_str("</text>");
             }
         }
         NodeType::Icon => {
@@ -367,11 +435,67 @@ pub(crate) fn render_node_svg(
             if clip_id.is_some() {
                 body.push_str("</g>");
             }
+            if needs_composite {
+                body.push_str("</g>");
+            }
             return;
         }
     }
 
     body.push_str("</g>");
+    if needs_composite {
+        body.push_str("</g>");
+    }
+}
+
+fn emphasize_line(line: &str, phrase: Option<&str>) -> String {
+    if let Some(phrase) = phrase {
+        line.split(phrase)
+            .map(escape_xml)
+            .collect::<Vec<_>>()
+            .join(&format!(
+                "<tspan font-weight=\"700\">{}</tspan>",
+                escape_xml(phrase)
+            ))
+    } else {
+        escape_xml(line)
+    }
+}
+
+fn emit_paint_layers(
+    body: &mut String,
+    defs: &mut String,
+    def_counter: &mut usize,
+    w: f64,
+    h: f64,
+    fills: &[&Paint],
+    strokes: &[&StrokeStyle],
+    mut emit: impl FnMut(&mut String, &str, &str, f64, &str),
+) {
+    if fills.is_empty() && strokes.is_empty() {
+        emit(body, "none", "none", 0.0, "");
+        return;
+    }
+    for paint in fills {
+        let fill = paint_to_svg_attr(paint, defs, def_counter, w, h);
+        emit(body, &fill, "none", 0.0, "");
+    }
+    for st in strokes {
+        let stroke = paint_to_svg_attr(&st.paint, defs, def_counter, w, h);
+        let extra = if st.dash.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#" stroke-dasharray="{}""#,
+                st.dash
+                    .iter()
+                    .map(|v| format!("{v:.2}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+        };
+        emit(body, "none", &stroke, st.width, &extra);
+    }
 }
 
 pub(crate) fn is_paint_visible(p: &Paint) -> bool {
