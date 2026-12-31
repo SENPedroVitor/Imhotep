@@ -1,0 +1,4 @@
+{
+  "sources": ["components/Button.tsx"],
+  "bindings": { "Button": "components/Button.tsx" }
+}

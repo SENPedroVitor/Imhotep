@@ -134,9 +134,7 @@ impl Document {
             color: "#0F172A1F".into(),
             visible: true,
         }];
-        login
-            .token_bindings
-            .insert("fill".into(), "surface".into());
+        login.token_bindings.insert("fill".into(), "surface".into());
 
         let mut badge = Node::new_rect("Logo Badge", 0.0, 0.0, 52.0, 52.0);
         badge.id = "node-badge".into();
@@ -194,7 +192,8 @@ impl Document {
         input.layout = Some(LayoutMode::Horizontal);
         input.padding = Some(14.0);
 
-        let mut input_text = Node::new_text("Placeholder", 0.0, 0.0, 260.0, 20.0, "pedro@imhotep.dev");
+        let mut input_text =
+            Node::new_text("Placeholder", 0.0, 0.0, 260.0, 20.0, "pedro@imhotep.dev");
         input_text.id = "node-input-text".into();
         input_text.parent_id = Some(input.id.clone());
         input_text.page_id = Some(page_id.clone());
@@ -213,7 +212,8 @@ impl Document {
         btn.padding = Some(14.0);
         btn.token_bindings.insert("fill".into(), "brand".into());
 
-        let mut btn_label = Node::new_text("Label Entrar", 0.0, 0.0, 306.0, 22.0, "Entrar no Estúdio");
+        let mut btn_label =
+            Node::new_text("Label Entrar", 0.0, 0.0, 306.0, 22.0, "Entrar no Estúdio");
         btn_label.id = "node-btn-label".into();
         btn_label.parent_id = Some(btn.id.clone());
         btn_label.page_id = Some(page_id.clone());
@@ -243,14 +243,23 @@ impl Document {
         }];
         dash.token_bindings.insert("fill".into(), "surface".into());
 
-        let mut dash_title = Node::new_text("Título Dashboard", 0.0, 0.0, 464.0, 36.0, "Workspace Nativo");
+        let mut dash_title = Node::new_text(
+            "Título Dashboard",
+            0.0,
+            0.0,
+            464.0,
+            36.0,
+            "Workspace Nativo",
+        );
         dash_title.id = "node-dash-title".into();
         dash_title.parent_id = Some(dash.id.clone());
         dash_title.page_id = Some(page_id.clone());
         dash_title.font_size = Some(24.0);
         dash_title.font_weight = Some(700);
         dash_title.fill = Some("#181920".into());
-        dash_title.token_bindings.insert("fill".into(), "ink".into());
+        dash_title
+            .token_bindings
+            .insert("fill".into(), "ink".into());
 
         let mut grid = Node::new_frame("Cards Grid", 0.0, 0.0, 464.0, 220.0);
         grid.id = "node-grid".into();
@@ -317,6 +326,7 @@ impl Document {
             loop_anim: false,
             keyframes: vec![
                 Keyframe {
+                    scale: None,
                     at: 0.0,
                     x: None,
                     y: Some(-12.0),
@@ -328,6 +338,7 @@ impl Document {
                     stroke: None,
                 },
                 Keyframe {
+                    scale: None,
                     at: 1.0,
                     x: None,
                     y: Some(0.0),
@@ -520,6 +531,14 @@ pub struct GradientStop {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Paint {
+    MeshGradient {
+        columns: usize,
+        colors: Vec<String>,
+        #[serde(default = "default_one")]
+        opacity: f64,
+        #[serde(default = "default_true")]
+        visible: bool,
+    },
     Solid {
         color: String,
         #[serde(default = "default_one")]
@@ -619,7 +638,17 @@ pub enum Effect {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct BooleanSource {
+    pub operation: crate::geometry::BooleanKind,
+    pub operands: Vec<(usize, Node)>,
+    pub bounds: [f64; 4],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Node {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boolean_source: Option<Box<BooleanSource>>,
     pub id: String,
     #[serde(rename = "type")]
     pub node_type: NodeType,
@@ -692,6 +721,8 @@ pub struct Node {
     pub clip: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<crate::semantic::Semantic>,
 
     // Figma-grade extensions (skipped when default/empty for backwards compatibility)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -720,6 +751,15 @@ pub struct Node {
 }
 
 impl Node {
+    pub fn emphasis(&self) -> Option<&str> {
+        self.semantic
+            .as_ref()?
+            .props
+            .get("boldPhrase")?
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 10000)
+    }
+
     pub fn base(
         node_type: NodeType,
         name: impl Into<String>,
@@ -750,6 +790,7 @@ impl Node {
             page_id: None,
             rotation: None,
             path_data: None,
+            boolean_source: None,
             path_width: None,
             path_height: None,
             src: None,
@@ -768,6 +809,7 @@ impl Node {
             wrap: None,
             clip: None,
             semantic_tag: None,
+            semantic: None,
             fills: Vec::new(),
             strokes: Vec::new(),
             effects: Vec::new(),
@@ -832,7 +874,14 @@ impl Node {
         n
     }
 
-    pub fn new_polygon(name: impl Into<String>, x: f64, y: f64, w: f64, h: f64, sides: u32) -> Self {
+    pub fn new_polygon(
+        name: impl Into<String>,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        sides: u32,
+    ) -> Self {
         let mut n = Self::base(NodeType::Polygon, name, x, y, w, h);
         n.fill = Some("#10B981".into());
         n.polygon_sides = Some(sides.clamp(3, 32));
@@ -1057,6 +1106,8 @@ impl Default for Easing {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Keyframe {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
     pub at: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<f64>,
@@ -1183,6 +1234,9 @@ fn is_default_blend(b: &BlendMode) -> bool {
 /// Parses `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA` into `(r, g, b, a)` in `0..=255`.
 pub fn parse_hex_color(hex: &str) -> Option<(u8, u8, u8, u8)> {
     let h = hex.strip_prefix('#')?;
+    if !h.is_ascii() {
+        return None;
+    }
     match h.len() {
         3 => {
             let r = u8::from_str_radix(&h[0..1], 16).ok()? * 17;
@@ -1219,5 +1273,118 @@ pub fn format_hex_color(r: u8, g: u8, b: u8, a: u8) -> String {
         format!("#{r:02X}{g:02X}{b:02X}")
     } else {
         format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+    }
+}
+
+impl Paint {
+    pub fn texture_size(w: f64, h: f64) -> (u32, u32) {
+        let size = |v: f64| v.round().clamp(2., 1024.) as u32;
+        (size(w), size(h))
+    }
+    pub fn texture_pixels(&self, w: f64, h: f64) -> Option<Vec<u8>> {
+        let (width, height) = Self::texture_size(w, h);
+        let Self::AngularGradient {
+            cx,
+            cy,
+            stops,
+            opacity,
+            visible: true,
+        } = self
+        else {
+            return self.mesh_pixels(width, height);
+        };
+        let mut stops: Vec<_> = stops
+            .iter()
+            .filter_map(|stop| {
+                let (r, g, b, a) = parse_hex_color(&stop.color)?;
+                let alpha = a as f64 * opacity.clamp(0., 1.) / 255.;
+                Some((
+                    stop.offset.clamp(0., 1.),
+                    [r, g, b, 255].map(|v| v as f64 * alpha),
+                ))
+            })
+            .collect();
+        if stops.is_empty() {
+            return None;
+        }
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            let dy = ((y as f64 + 0.5) / height as f64 - cy) * h;
+            for x in 0..width {
+                let dx = ((x as f64 + 0.5) / width as f64 - cx) * w;
+                // CSS conic-gradient starts at twelve o'clock and advances clockwise.
+                let t = (dx.atan2(-dy) / std::f64::consts::TAU).rem_euclid(1.);
+                let i = stops.partition_point(|s| s.0 <= t);
+                let (a, left) = stops[i.saturating_sub(1)];
+                let (b, right) = stops[i.min(stops.len() - 1)];
+                let u = if b > a { (t - a) / (b - a) } else { 0. };
+                for k in 0..4 {
+                    out.push(((1. - u) * left[k] + u * right[k]).round() as u8);
+                }
+            }
+        }
+        Some(out)
+    }
+    pub fn valid_mesh(&self) -> bool {
+        match self {
+            Self::MeshGradient {
+                columns,
+                colors,
+                opacity,
+                ..
+            } => {
+                (2..=16).contains(columns)
+                    && colors.len() % columns == 0
+                    && (2..=16).contains(&(colors.len() / columns))
+                    && colors
+                        .iter()
+                        .all(|c| c.is_ascii() && parse_hex_color(c).is_some())
+                    && (0.0..=1.0).contains(opacity)
+            }
+            _ => true,
+        }
+    }
+    /// Premultiplied RGBA shared by Vello and the SVG/React texture.
+    fn mesh_pixels(&self, width: u32, height: u32) -> Option<Vec<u8>> {
+        let Self::MeshGradient {
+            columns,
+            colors,
+            opacity,
+            visible: true,
+        } = self
+        else {
+            return None;
+        };
+        if !self.valid_mesh() {
+            return None;
+        }
+        let cells: Vec<_> = colors
+            .iter()
+            .map(|s| {
+                let (r, g, b, a) = parse_hex_color(s).unwrap();
+                let alpha = a as f64 * opacity / 255.;
+                [r, g, b, 255].map(|v| v as f64 * alpha)
+            })
+            .collect();
+        let cols = *columns;
+        let axis = |i: u32, n: usize, size: u32| {
+            let v = i as f64 * (n - 1) as f64 / (size - 1) as f64;
+            let start = (v as usize).min(n - 2);
+            (start, v - start as f64)
+        };
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            let (row, v) = axis(y, cells.len() / cols, height);
+            for x in 0..width {
+                let (col, u) = axis(x, cols, width);
+                let i = row * cols + col;
+                for k in 0..4 {
+                    let mix = |j: usize| cells[j][k] * (1. - u) + cells[j + 1][k] * u;
+                    pixels.push((mix(i) * (1. - v) + mix(i + cols) * v).round() as u8);
+                }
+            }
+        }
+        Some(pixels)
     }
 }

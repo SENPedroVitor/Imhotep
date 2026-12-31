@@ -17,6 +17,7 @@ export async function exportCode(doc, format = "html", frameId) {
   const local = {
     Inter: "Inter",
     Manrope: "Manrope",
+    Newsreader: "Newsreader",
     "JetBrains Mono": "JetBrainsMono",
   };
   const families = new Set(

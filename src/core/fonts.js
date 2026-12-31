@@ -4,7 +4,7 @@ import * as fontkit from "fontkit";
 import { escapeXml } from "../../public/renderer.js";
 import { assert } from "./document.js";
 const builtins = new Map(
-  ["Inter", "Manrope", "JetBrainsMono"].map((name) => [
+  ["Inter", "Newsreader", "Manrope", "JetBrainsMono"].map((name) => [
     name === "JetBrainsMono" ? "JetBrains Mono" : name,
     fontkit.create(
       readFileSync(

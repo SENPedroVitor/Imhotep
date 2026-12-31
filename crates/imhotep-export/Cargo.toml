@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+desigma-diff = { path = "../../vendor/desigma-diff" }
+image.workspace = true
 imhotep-core = { path = "../imhotep-core" }
 imhotep-layout = { path = "../imhotep-layout" }
 serde.workspace = true
@@ -12,4 +14,5 @@ thiserror.workspace = true
 resvg.workspace = true
 tiny-skia.workspace = true
 base64.workspace = true
+kurbo.workspace = true
 cosmic-text.workspace = true

@@ -18,28 +18,34 @@ pub struct Palette {
     pub text_secondary: Color,
     pub text_muted: Color,
     pub accent: Color,
+    pub accent_text: Color,
     pub accent_soft: Color,
     pub danger: Color,
     pub shadow_color: Color,
 }
 
+pub const BRAND: Color = Color::from_rgb8(199, 96, 74);
+pub const EDITORIAL: iced::Font = iced::Font::with_name("Newsreader");
+pub const MONO: iced::Font = iced::Font::with_name("JetBrains Mono");
+
 impl Palette {
     pub fn light() -> Self {
         Self {
-            bg_header: Color::from_rgb8(248, 248, 247),
-            bg_panel: Color::from_rgb8(255, 255, 255),
-            bg_subtle: Color::from_rgb8(243, 243, 241),
-            bg_hover: Color::from_rgb8(236, 236, 233),
-            bg_input: Color::from_rgb8(244, 244, 242),
+            bg_header: Color::from_rgb8(246, 245, 242),
+            bg_panel: Color::from_rgb8(246, 245, 242),
+            bg_subtle: Color::from_rgb8(241, 240, 235),
+            bg_hover: Color::from_rgb8(237, 235, 230),
+            bg_input: Color::from_rgb8(255, 255, 255),
             bg_floating: Color::from_rgb8(255, 255, 255),
-            bg_selection: Color::from_rgb8(234, 242, 255),
-            border: Color::from_rgb8(230, 230, 227),
-            border_subtle: Color::from_rgb8(240, 240, 237),
-            text_primary: Color::from_rgb8(24, 24, 27),
-            text_secondary: Color::from_rgb8(92, 92, 98),
-            text_muted: Color::from_rgb8(146, 146, 152),
+            bg_selection: Color::from_rgb8(234, 232, 226),
+            border: Color::from_rgb8(227, 225, 219),
+            border_subtle: Color::from_rgb8(227, 225, 219),
+            text_primary: Color::from_rgb8(20, 20, 19),
+            text_secondary: Color::from_rgb8(73, 72, 66),
+            text_muted: Color::from_rgb8(94, 92, 87),
             accent: Color::from_rgb8(29, 108, 242),
-            accent_soft: Color::from_rgb8(234, 242, 255),
+            accent_text: Color::from_rgb8(21, 82, 184),
+            accent_soft: Color::from_rgb8(234, 232, 226),
             danger: Color::from_rgb8(220, 38, 38),
             shadow_color: Color::from_rgba8(15, 23, 42, 0.08),
         }
@@ -47,20 +53,21 @@ impl Palette {
 
     pub fn dark() -> Self {
         Self {
-            bg_header: Color::from_rgb8(24, 24, 27),
-            bg_panel: Color::from_rgb8(28, 28, 32),
-            bg_subtle: Color::from_rgb8(38, 38, 43),
-            bg_hover: Color::from_rgb8(48, 48, 54),
-            bg_input: Color::from_rgb8(37, 37, 42),
-            bg_floating: Color::from_rgb8(32, 32, 37),
-            bg_selection: Color::from_rgba8(37, 99, 235, 0.24),
-            border: Color::from_rgb8(46, 46, 52),
-            border_subtle: Color::from_rgb8(38, 38, 44),
-            text_primary: Color::from_rgb8(244, 244, 245),
-            text_secondary: Color::from_rgb8(161, 161, 170),
-            text_muted: Color::from_rgb8(113, 113, 122),
-            accent: Color::from_rgb8(59, 130, 246),
-            accent_soft: Color::from_rgba8(59, 130, 246, 0.22),
+            bg_header: Color::from_rgb8(17, 17, 16),
+            bg_panel: Color::from_rgb8(17, 17, 16),
+            bg_subtle: Color::from_rgb8(27, 27, 25),
+            bg_hover: Color::from_rgb8(38, 37, 34),
+            bg_input: Color::from_rgb8(32, 32, 30),
+            bg_floating: Color::from_rgb8(30, 29, 27),
+            bg_selection: Color::from_rgb8(43, 41, 37),
+            border: Color::from_rgb8(57, 56, 50),
+            border_subtle: Color::from_rgb8(48, 47, 44),
+            text_primary: Color::from_rgb8(246, 245, 242),
+            text_secondary: Color::from_rgb8(204, 201, 192),
+            text_muted: Color::from_rgb8(163, 160, 152),
+            accent: Color::from_rgb8(69, 144, 255),
+            accent_text: Color::from_rgb8(145, 192, 255),
+            accent_soft: Color::from_rgb8(43, 41, 37),
             danger: Color::from_rgb8(239, 68, 68),
             shadow_color: Color::from_rgba8(0, 0, 0, 0.38),
         }
@@ -168,7 +175,7 @@ pub fn field_box_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
-            radius: 6.0.into(),
+            radius: 9.0.into(),
         },
         ..Default::default()
     }
@@ -241,7 +248,11 @@ pub fn icon_button_style(
             } else {
                 None
             },
-            text_color: if active { p.accent } else { p.text_secondary },
+            text_color: if active {
+                p.accent_text
+            } else {
+                p.text_secondary
+            },
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
@@ -266,7 +277,11 @@ pub fn layer_row_style(
             } else {
                 None
             },
-            text_color: if selected { p.accent } else { p.text_primary },
+            text_color: if selected {
+                p.accent_text
+            } else {
+                p.text_primary
+            },
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
@@ -311,23 +326,23 @@ pub fn pill_button_style(
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         if primary {
             button::Style {
-                background: Some(p.accent.into()),
+                background: Some(Color::from_rgb8(20, 20, 19).into()),
                 text_color: Color::WHITE,
                 border: Border {
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: 6.5.into(),
+                    color: p.border,
+                    width: 1.0,
+                    radius: 100.into(),
                 },
                 ..Default::default()
             }
         } else {
             button::Style {
-                background: Some(if hovered { p.bg_hover } else { p.bg_subtle }.into()),
+                background: Some(if hovered { p.bg_hover } else { p.bg_floating }.into()),
                 text_color: p.text_primary,
                 border: Border {
                     color: p.border,
                     width: 1.0,
-                    radius: 6.5.into(),
+                    radius: 100.into(),
                 },
                 ..Default::default()
             }
@@ -361,14 +376,52 @@ pub fn flat_input_style(p: Palette) -> impl Fn(&Theme, text_input::Status) -> te
         text_input::Style {
             background: p.bg_input.into(),
             border: Border {
-                color: if focused { p.accent } else { Color::TRANSPARENT },
+                color: if focused {
+                    p.accent
+                } else {
+                    Color::TRANSPARENT
+                },
                 width: if focused { 1.0 } else { 0.0 },
-                radius: 5.0.into(),
+                radius: 8.0.into(),
             },
             icon: p.text_muted,
             placeholder: p.text_muted,
             value: p.text_primary,
             selection: p.accent_soft,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn luminance(c: Color) -> f32 {
+        let [r, g, b, _] = c.into_linear();
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    #[test]
+    fn muted_labels_meet_aa() {
+        for p in [Palette::light(), Palette::dark()] {
+            for fg in [luminance(p.text_muted), luminance(p.accent_text)] {
+                for bg in [
+                    p.bg_panel,
+                    p.bg_input,
+                    p.bg_header,
+                    p.bg_floating,
+                    p.bg_hover,
+                    p.bg_subtle,
+                    p.bg_selection,
+                ] {
+                    let mix = |a: f32, b: f32| a * bg.a + b * (1. - bg.a);
+                    let l = luminance(Color::from_rgb(
+                        mix(bg.r, p.bg_panel.r),
+                        mix(bg.g, p.bg_panel.g),
+                        mix(bg.b, p.bg_panel.b),
+                    ));
+                    let contrast = (l.max(fg) + 0.05) / (l.min(fg) + 0.05);
+                    assert!(contrast >= 4.5, "{contrast} on {bg:?}");
+                }
+            }
         }
     }
 }

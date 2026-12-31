@@ -109,6 +109,8 @@ impl SqliteStore {
                  PRIMARY KEY(projectId, revision),
                  UNIQUE(projectId, operationId)
              );
+             CREATE TABLE IF NOT EXISTS frame_claims(project TEXT,frame TEXT,author TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(project,frame));
+             CREATE TABLE IF NOT EXISTS design_notes(project TEXT PRIMARY KEY,preferences TEXT NOT NULL);
              PRAGMA user_version=1;",
         )?;
 
@@ -119,6 +121,59 @@ impl SqliteStore {
         })
     }
 
+    pub fn preferences(&self, id: &str, note: Option<&str>) -> StorageResult<String> {
+        if let Some(note) = note {
+            if note.len() > 8192 {
+                return Err(StorageError::bad_request("Preferências acima de 8 KiB"));
+            }
+            self.conn.execute("INSERT INTO design_notes(project,preferences) VALUES(?,?) ON CONFLICT(project) DO UPDATE SET preferences=excluded.preferences",params![id,note])?;
+        }
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT preferences FROM design_notes WHERE project=?",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+    pub fn claims(&self, id: &str) -> StorageResult<Vec<(String, String, i64)>> {
+        let mut stmt=self.conn.prepare("SELECT frame,author,expires FROM frame_claims WHERE project=? AND expires>? ORDER BY frame")?;
+        let result = stmt
+            .query_map(params![id, Utc::now().timestamp()], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(result)
+    }
+    pub fn claim(&self, id: &str, frame: &str, author: &str, release: bool) -> StorageResult<()> {
+        if author.trim().is_empty() || author.len() > 96 {
+            return Err(StorageError::bad_request("Autor inválido"));
+        }
+        if release {
+            self.conn.execute(
+                "DELETE FROM frame_claims WHERE project=? AND frame=? AND author=?",
+                params![id, frame, author],
+            )?;
+        } else {
+            let now = Utc::now().timestamp();
+            if self.conn.execute("INSERT INTO frame_claims VALUES(?,?,?,?) ON CONFLICT(project,frame) DO UPDATE SET author=excluded.author,expires=excluded.expires WHERE frame_claims.author=excluded.author OR frame_claims.expires<=?",params![id,frame,author,now+120,now])?!=1{return Err(StorageError::conflict("Quadro reservado por outro agente"))}
+        }
+        Ok(())
+    }
+    pub fn recover_copy(&self, backup: &Path, id: &str) -> StorageResult<ProjectRecord> {
+        let db = Connection::open_with_flags(backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        if db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok" {
+            return Err(StorageError::bad_request("Backup inválido"));
+        }
+        let raw: String = db.query_row("SELECT document FROM projects WHERE id=?", [id], |r| {
+            r.get(0)
+        })?;
+        let mut doc = validate_document(serde_json::from_str(&raw)?)?;
+        doc.name = format!("{} · recuperado", doc.name);
+        self.create("Recuperado", Some(doc))
+    }
     pub fn list(&self) -> StorageResult<Vec<ProjectMeta>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, revision, updatedAt FROM projects ORDER BY updatedAt DESC",
@@ -357,10 +412,33 @@ impl SqliteStore {
         let json = serde_json::to_string(&next_doc)?;
 
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE projects SET name = ?, revision = ?, document = ?, updatedAt = ? WHERE id = ?",
-            params![next_doc.name, next_rev, json, now, project_id],
-        )?;
+        if tx.execute(
+            "UPDATE projects SET name = ?, revision = ?, document = ?, updatedAt = ? WHERE id = ? AND revision = ?",
+            params![next_doc.name, next_rev, json, now, project_id,project.revision],
+        )?!=1{return Err(StorageError::conflict("Revisão mudou durante a gravação"))}
+        // Hold the SQLite write transaction through the claim check. Rollback on conflict.
+        for (frame, owner, _) in self.claims(project_id)? {
+            if owner == req.author {
+                continue;
+            }
+            fn branch<'a>(doc: &'a Document, frame: &str) -> Vec<&'a imhotep_core::Node> {
+                let mut ids = std::collections::HashSet::from([frame.to_owned()]);
+                let mut pending = vec![frame.to_owned()];
+                while let Some(id) = pending.pop() {
+                    for child in doc.children_of(&id) {
+                        if ids.insert(child.id.clone()) {
+                            pending.push(child.id.clone())
+                        }
+                    }
+                }
+                doc.nodes.iter().filter(|n| ids.contains(&n.id)).collect()
+            }
+            if branch(&project.document, &frame) != branch(&next_doc, &frame) {
+                return Err(StorageError::conflict(format!(
+                    "Quadro {frame} reservado por {owner}"
+                )));
+            }
+        }
         tx.execute(
             "INSERT INTO revisions(projectId, revision, document, author, operationId, fingerprint, summary, createdAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
             params![

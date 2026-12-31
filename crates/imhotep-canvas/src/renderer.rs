@@ -69,15 +69,24 @@ pub struct VelloCanvasPipeline {
 
 impl shader::Pipeline for VelloCanvasPipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let cpu = std::env::var("IMHOTEP_VELLO_CPU").as_deref() == Ok("1");
+        let trace = std::env::var_os("IMHOTEP_TRACE_STARTUP").is_some();
+        if trace {
+            eprintln!("Imhotep: preparing Vello (CPU stages: {cpu})");
+        }
         let vello = Renderer::new(
             device,
             RendererOptions {
+                use_cpu: cpu,
                 antialiasing_support: AaSupport::area_only(),
                 ..Default::default()
             },
         )
         .expect("Falha ao inicializar Vello GPU Renderer");
 
+        if trace {
+            eprintln!("Imhotep: Vello ready");
+        }
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("imhotep-vello-blit"),
             source: wgpu::ShaderSource::Wgsl(BLIT_WGSL.into()),

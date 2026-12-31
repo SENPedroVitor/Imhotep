@@ -1,14 +1,93 @@
 # Imhotep
 
+## Studio 0.16
+
+[Downloads](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia de agentes, referências e formulários](docs/Studio-0.16.md)
+
+Em **Agentes e skills**, ative **Ao iniciar** para os clientes desejados. O MCP agora oferece um painel de referências editável a partir da aba compartilhada. O React exportado aceita formulários e pontos de quebra configuráveis.
+
+## Studio 0.15
+
+[Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia da WebView, vetores e degradês](docs/Studio-0.15.md)
+
+Abra **WebView** no navegador lateral para interagir com referências. Use **Captura** para compartilhar uma sessão separada com o agente. No canvas, combine e separe formas, mova junções com Shift e edite as cores de malhas e degradês angulares.
+
+## Studio 0.14
+
+[Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia de entrega e testes da 1.0](docs/Studio-0.14.md)
+
+No Kendrick, escolha **Entregar React** e descreva a tela. O cliente conectado pode chamar deliver_screen para desenhar no canvas ativo e exportar a revisão com relatório visual. Abra **Entregas** na tela inicial. O painel Dev também oferece cinco formatos de camadas editáveis.
+
+## Studio 0.13
+
+[Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia e checklist das dez frentes](docs/Studio-0.13.md)
+
+Abra **Histórico** para reproduzir revisões e criar uma proposta. Em **Agentes e skills**, salve preferências por projeto e controle as extensões. O servidor MCP expõe 45 ferramentas, incluindo studio_review, design_branch e layout_grid.
+
+## Studio 0.12
+
+[Guia da versão](docs/Studio-0.12.md) · [Downloads](https://github.com/SENPedroVitor/Imhotep/releases/latest)
+
+O verificador React compara a geometria das camadas. A sincronização TSX reconhece variantes compostas. Extensões WebAssembly podem transformar a geometria de nós selecionados pelo agente.
+
+## Studio 0.11
+
+[Baixar para Windows e Linux](https://github.com/SENPedroVitor/Imhotep/releases/latest) · [Guia do Studio 0.11](docs/Studio-0.11.md)
+
+Compare o React com o desenho por região, compartilhe uma aba com o agente e mantenha as decisões do projeto em DESIGN.md. A versão também traz reservas de quadros, edição Bézier, extensões JSON e prévia de alterações no TSX.
+
+## Studio 0.10
+
+Selecione um quadro raiz em **Dev → Verificar e exportar React** para comparar o componente no Chromium com o PNG nativo e ajustar a posição dos textos. Agentes podem usar `verify_react` via MCP. Consulte o [guia de exportação, responsividade, variantes e animações](docs/Studio-0.10.md).
+
+## Studio 0.9.1
+
+No canvas, clique no globo no canto superior direito para alternar entre o inspetor e o navegador. Use a roda para rolar, clique para seguir links e use o campo inferior para digitar na página. O painel usa capturas interativas de uma sessão Chromium de 400 × 640. Requer Edge, Chrome ou Chromium instalado. O agente mantém acesso ao canvas enquanto o painel estiver aberto.
+
+Em Kendrick, escolha **Ícones SVG** e descreva o que deseja, por exemplo `/generate-icons três ícones de notas, clientes e calendário com traço de 2 px`. O agente conectado usa [generate-icons](https://github.com/sergiobanhos/generate-icons) de Sergio Banhos (MIT), incluída em [skills](integrations/studio/skills/generate-icons/SKILL.md). Agentes externos podem consultar `design_skills`. Os scripts opcionais da skill requerem Python.
+
+A exportação React nativa preserva dimensões fracionárias e posições do layout calculado, com fontes WOFF2 incorporadas e vetores SVG. Quadros sem regras responsivas preservam a largura do desenho. A rasterização do texto pode variar entre navegador e renderizador Rust.
+
+[Guia do Studio 0.9 e resultados de validação](docs/Studio-0.9.md)
+
+[**Baixar para Windows x64 (ZIP)**](https://github.com/SENPedroVitor/Imhotep/releases/latest/download/imhotep-windows-x64.zip) · [**Baixar para Linux x64 (tar.gz)**](https://github.com/SENPedroVitor/Imhotep/releases/latest/download/imhotep-linux-x64.tar.gz) · [Versões e SHA-256](https://github.com/SENPedroVitor/Imhotep/releases/latest)
+
+Extraia o pacote inteiro. No Windows, abra **Imhotep.exe** e mantenha a pasta **engine** ao lado dele. O pacote já inclui o Bun. No Linux x64, a release v0.8.1 em diante é compilada no Ubuntu 22.04 (GLIBC 2.35); versões de GLIBC anteriores não são suportadas. Antes de atualizar, feche o aplicativo e faça backup da pasta **data**.
+
+## Desenhe pelo seu agente
+
+Abra o canvas e rode `.\Imhotep.exe codex` no Windows ou `./imhotep codex` no Linux. Peça ao agente para usar `get_active_canvas`, `draw_on_canvas` e `render_frame`. O editor seleciona o quadro criado e confirma a revisão. Veja [Codex, SDK e conexão entre máquinas](PONTE.md#agente-externo-no-canvas-aberto) e [OAuth para ChatGPT](PONTE.md#conexão-oauth-para-chatgpt).
+
 [Guia do Studio, navegador, skills e conexões MCP](PONTE.md). Para gerar um pacote portátil no sistema de destino, use `bun install --frozen-lockfile`, `cargo build --locked --release --bin imhotep` e `bun scripts/package-studio.mjs target/release/imhotep artifacts/studio`. No Windows acrescente .exe ao caminho do binário. O navegador e o adaptador HTTP usam o Bun empacotado.
 
 Editor de design para pessoas e agentes. Edite pelo aplicativo nativo, acompanhe pelo navegador ou conecte agentes via MCP. Consulte o [guia do Estúdio](ESTUDIO.md) para importar, automatizar e versionar projetos.
+## Kendrick no editor
+
+Abra um canvas e selecione **Kendrick** para conversar com Codex, Claude Code ou OpenCode. Use **Web → Criar canvas** para importar a área visível de uma página. O inspetor permite criar variantes e restaurar propriedades das instâncias. Consulte [Kendrick, salas e atualizações](PONTE.md#kendrick-e-trabalho-ao-vivo).
+
+
+## Motores incorporados do Desigma e do OpenPencil
+
+O Imhotep usa código dos dois projetos no Studio. A interface, o documento e o canvas continuam em Rust com Iced e Vello.
+
+| Origem e autoria | Código incorporado | Onde usar |
+| --- | --- | --- |
+| [Desigma](https://github.com/deepfounder-ai/desigma/tree/f79d7cfb8559869a96b637f69c62e67b3086848e/crates/desigma-diff) · Copyright (c) 2026 Deep Founder and the desigma contributors · [MIT](licenses/Desigma-MIT.txt) | [desigma-diff](vendor/desigma-diff), comparação de pixels, detecção de suavização e SSIM | Selecione dois quadros na aba Design e clique em **Comparar quadros** no inspetor. O inspetor mostra SSIM, pixels diferentes e a estimativa de suavização. Também disponível por MCP e CLI. |
+| [OpenPencil](https://github.com/open-pencil/open-pencil/tree/adb01fe78c116e9e8b61d425e38c6bd8942c66ad/packages/design-jsx/src/streaming) · Copyright (c) 2026 Danila Poyarkov and OpenPencil contributors · [MIT](licenses/OpenPencil-MIT.txt) | [Parser de prévia Design JSX](vendor/open-pencil/streaming) com adaptador do Imhotep | O agente chama `design_jsx` para mostrar camadas no canvas e gravar o desenho completo em uma revisão. O pacote portátil inclui o Bun e o leitor JSX. |
+| [OpenPencil 0.19.0](https://github.com/open-pencil/open-pencil) · [MIT](licenses/OpenPencil-MIT.txt) | Importação binária FIG/Kiwi e HTML Engine em WebAssembly para converter HTML estático em camadas editáveis. |
+| [OpenPencil Harness](https://github.com/open-pencil/open-pencil/tree/adb01fe78c116e9e8b61d425e38c6bd8942c66ad/packages/harness) · [MIT](licenses/OpenPencil-MIT.txt) | Gerenciamento e retomada de sessões com adaptador local para a CLI do Codex. |
+
+O canvas usa um índice espacial em Rust para localizar camadas sob o cursor. A ponte MCP troca atualizações Yjs v1 por campo usando Yrs. Veja [importação, limites e colaboração](PONTE.md#importar-e-colaborar) e [sessões do Codex](PONTE.md#sessões-do-codex).
+
+Consulte [proveniência e alterações](THIRD_PARTY_NOTICES.md) e [exemplos para agentes](PONTE.md#desenho-progressivo-e-comparação). A distribuição inclui os avisos em `licenses/`. A integração cobre esses módulos específicos. Não inclui os editores completos, os serviços de nuvem ou as marcas dos projetos.
+
+Para comparar duas imagens, execute `imhotep cli diff referencia.png atual.png`. O JSON separa a diferença estrita de pixels da estimativa de antialiasing. O SSIM mede semelhança estrutural. Para testar as ferramentas, defina `IMHOTEP_BIN` com o caminho absoluto do executável atualizado e rode `bun run verify:engines`. A verificação `bun run verify:semantic` cruza a contagem de pixels das nove capturas opacas com a do Desigma.
 
 O núcleo é headless: documento validado em SQLite, revisão com concorrência otimista, operações transacionais e idempotentes com autoria, renderização SVG/PNG sem navegador e exportação para HTML, React/TSX e Tailwind/TSX.
 
-## Aplicativo nativo 100% Rust — `iced` + `Vello` (v0.8.0)
+## Aplicativo nativo 100% Rust — `iced` + `Vello` (v0.8.1)
 
-O novo **Imhotep Studio** vive no workspace Cargo na raiz (`crates/`) e elimina a dependência de Bun/Sharp/Playwright para uso nativo em **Windows e Linux**:
+O **Imhotep Studio** vive no workspace Cargo na raiz (`crates/`). O editor nativo roda sem Bun. O navegador, a ponte HTTP e a leitura de Design JSX usam o runtime incluído nos pacotes de Windows e Linux.
 
 - **`imhotep-core`**: modelo v1 + extensões estilo Figma (múltiplos fills/gradientes, strokes, sombras/blur, blend modes, máscaras, booleanas 2D via `i_overlay`, editor Bézier/de Casteljau, formas parametrizáveis, prototipagem com variáveis/condições, motion com spring/cubic-bezier, undo/redo, lint WCAG e CRDT `yrs`).
 - **`imhotep-layout`**: motor de Auto Layout (Linha, Coluna, Grid, Wrap, Padding, Gap) com **Taffy**.

@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "id": "studio-ink",
+  "tokens": [
+    {
+      "id": "ink",
+      "name": "Tinta",
+      "type": "color",
+      "value": "#141413"
+    }
+  ],
+  "skill": "Use Tinta no texto sobre fundo claro. Preserve o contraste nos estados do botão.",
+  "template": {
+    "animations": [],
+    "flows": [],
+    "fonts": [],
+    "interactions": [],
+    "name": "Ateliê",
+    "nodes": [
+      {
+        "id": "board",
+        "pageId": "page-1",
+        "type": "frame",
+        "name": "Tela",
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 844,
+        "fill": "#F6F5F2"
+      }
+    ],
+    "pages": [
+      {
+        "id": "page-1",
+        "name": "Página 1"
+      }
+    ],
+    "schemaVersion": 1,
+    "studio": {
+      "comments": [],
+      "links": [],
+      "tasks": [],
+      "themes": []
+    },
+    "tokens": [
+      {
+        "id": "ink",
+        "name": "Tinta",
+        "type": "color",
+        "value": "#141413"
+      }
+    ]
+  }
+}

@@ -10,3 +10,6 @@ imhotep-export = { path = "../imhotep-export" }
 serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
+yrs.workspace = true
+imhotep-layout = { path = "../imhotep-layout" }
+wasmi = { version="0.40", default-features=false, features=["std"] }

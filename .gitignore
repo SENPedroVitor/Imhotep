@@ -7,3 +7,4 @@ backups/
 
 target/
 desktop/target/
+/artifacts-semantic.diff

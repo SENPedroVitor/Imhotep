@@ -157,7 +157,7 @@ const tools = [
   {
     name: "create_screen",
     description:
-      "Cria uma tela inteira a partir de spec de alto nível, sem montar nó a nó. spec: {name, width=390, height=844, background, padding=24, gap=16, elements:[{kind: heading|text|button|input|card|image|divider|spacer, text, height, fill, color, fontSize, name}]}. Use get_design_system para consultar tokens e componentes. spec.tokens cria tokens novos. component:true publica button, input ou card. {componentId} reutiliza um componente. Card aceita 'Título\\ncorpo'. A tela entra à direita dos frames existentes. Depois renderize com render_frame, critique com lint_design e ajuste com apply_patch.",
+      "Aninhe {kind:row|column|frame, children:[...], padding, gap}. Cria uma tela inteira a partir de spec de alto nível, sem montar nó a nó. spec: {name, width=390, height=844, background, padding=24, gap=16, elements:[{kind: heading|text|button|input|card|image|divider|spacer, text, height, fill, color, fontSize, name}]}. Use get_design_system para consultar tokens e componentes. spec.tokens cria tokens novos. component:true publica button, input ou card. {componentId} reutiliza um componente. Card aceita 'Título\\ncorpo'. A tela entra à direita dos frames existentes. Depois renderize com render_frame, critique com lint_design e ajuste com apply_patch.",
     inputSchema: {
       type: "object",
       properties: {

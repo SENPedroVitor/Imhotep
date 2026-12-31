@@ -4,15 +4,79 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - main
+    paths:
+      - Cargo.toml
+      - .github/workflows/release-native.yml
+      - packaging/**
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  sdk:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run --locked -p imhotep-export --example qualify -- generated
+      - name: Compile generated SwiftUI on macOS and iOS
+        if: runner.os == 'macOS'
+        run: |
+          xcrun swiftc -parse-as-library -emit-module -module-name ImhotepPreview generated/Design.swift
+          xcrun --sdk iphonesimulator swiftc -parse-as-library -emit-module -module-name MobilePreview -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios17.0-simulator generated/Design.swift
+      - uses: oven-sh/setup-bun@v2
+        if: runner.os == 'Linux'
+      - name: Compile Vue and Svelte and typecheck React Native
+        if: runner.os == 'Linux'
+        run: |
+          cp -r generated "$RUNNER_TEMP/frameworks"
+          cp scripts/verify-frameworks.ts "$RUNNER_TEMP/frameworks/"
+          cd "$RUNNER_TEMP/frameworks"
+          echo '{"private":true}' >package.json
+          bun add --ignore-scripts @vue/compiler-sfc@3.5.48 svelte@5.63.0 react-native@0.81.5 @types/react@19 typescript@5
+          bun verify-frameworks.ts
+          bun run tsc --noEmit --strict --jsx react-jsx --module esnext --moduleResolution bundler --skipLibCheck Design.tsx
+      - uses: subosito/flutter-action@v2
+        if: runner.os == 'Linux'
+        with:
+          channel: stable
+          cache: true
+      - name: Mount generated Flutter screen
+        if: runner.os == 'Linux'
+        run: |
+          flutter create --no-pub --platforms=android preview_app
+          cp generated/design.dart preview_app/lib/design.dart
+          cd preview_app
+          cat >test/widget_test.dart <<'DART'
+          import 'package:flutter/widgets.dart';
+          import 'package:flutter_test/flutter_test.dart';
+          import '../lib/design.dart';
+          void main() {
+            testWidgets('Fiscal', (tester) async {
+              tester.view.physicalSize = const Size(2160, 1376);
+              tester.view.devicePixelRatio = 2;
+              await tester.pumpWidget(const Directionality(textDirection:TextDirection.ltr, child: Design()));
+              expect(find.text('ContSantos'), findsOneWidget);
+              expect(tester.takeException(), isNull);
+            });
+          }
+          DART
+          flutter test --reporter expanded
+
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             bin: imhotep
             artifact: imhotep-linux-x64.tar.gz
@@ -27,11 +91,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            [[ "${GITHUB_REF#refs/tags/}" == "v$version" ]] || { echo "Tag não corresponde à versão do Cargo"; exit 1; }
+          fi
+
       - name: Install Linux graphics dev dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev pkg-config
+          sudo apt-get install -y gir1.2-webkit2-4.1 python3-gi x11-utils binutils rpm squashfs-tools xvfb xauth mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev pkg-config
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -42,10 +116,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run Rust workspace tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build native release binary
-        run: cargo build --release --bin imhotep --target ${{ matrix.target }}
+        run: cargo build --locked --release --bin imhotep --target ${{ matrix.target }}
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -59,7 +133,27 @@ jobs:
           mkdir -p dist/imhotep-linux-x64
           bun scripts/package-studio.mjs target/${{ matrix.target }}/release/imhotep dist/imhotep-linux-x64
           cp README.md dist/imhotep-linux-x64/
+          bash scripts/verify-linux-abi.sh 2.35 dist/imhotep-linux-x64/imhotep dist/imhotep-linux-x64/engine/bun
+          bun scripts/verify-portable.mjs dist/imhotep-linux-x64/imhotep
+          export IMHOTEP_BIN="$PWD/dist/imhotep-linux-x64/imhotep"
+          bun run verify:feedback
+          bun run verify:delivery
+          bun scripts/verify-studio16.mjs
+          bun run verify:live
+          dist/imhotep-linux-x64/imhotep --version
+          dist/imhotep-linux-x64/engine/bun --version
+          xvfb-run -a -s '-screen 0 1440x960x24' bun scripts/verify-window.mjs dist/imhotep-linux-x64/imhotep
+          xvfb-run -a -s '-screen 0 1440x960x24' /usr/bin/python3 scripts/verify-webview.py dist/imhotep-linux-x64/imhotep
           tar -czf ${{ matrix.artifact }} -C dist imhotep-linux-x64
+
+      - name: Sign Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          IMHOTEP_SIGNING_PFX_BASE64: ${{ secrets.IMHOTEP_SIGNING_PFX_BASE64 }}
+          IMHOTEP_SIGNING_PASSWORD: ${{ secrets.IMHOTEP_SIGNING_PASSWORD }}
+          IMHOTEP_REQUIRE_SIGNATURE: ${{ vars.IMHOTEP_REQUIRE_SIGNATURE }}
+        run: ./packaging/sign-windows.ps1 -Path target/${{ matrix.target }}/release/imhotep.exe
 
       - name: Package Windows zip
         if: runner.os == 'Windows'
@@ -68,10 +162,109 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/imhotep-windows-x64
           bun scripts/package-studio.mjs target/${{ matrix.target }}/release/imhotep.exe dist/imhotep-windows-x64
           Copy-Item README.md dist/imhotep-windows-x64/
+          bun scripts/verify-portable.mjs dist/imhotep-windows-x64/imhotep.exe
+          if ($LASTEXITCODE -ne 0) { throw "Portable verification failed" }
+          $env:RUST_BACKTRACE = "1"
+          $env:IMHOTEP_TRACE_STARTUP = "1"
+          $env:IMHOTEP_CHECK_CANVAS = "1"
+          Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion
+          python scripts/verify-webview.py dist/imhotep-windows-x64/imhotep.exe
+          if ($LASTEXITCODE -ne 0) {
+            Get-WinEvent -FilterHashtable @{LogName="Application"; StartTime=(Get-Date).AddMinutes(-2)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'imhotep.exe' } | Select-Object -First 2 -ExpandProperty Message
+            throw "Default canvas or WebView2 failed"
+          }
+          $env:ICED_BACKEND = "tiny-skia"
+          python scripts/verify-webview.py dist/imhotep-windows-x64/imhotep.exe
+          if ($LASTEXITCODE -ne 0) { throw "Software canvas or WebView2 failed" }
+          $profiles = Get-ChildItem dist/imhotep-windows-x64 -Force -Recurse -Directory |
+            Where-Object { $_.Name -like '*.WebView2' -or $_.Name -eq 'EBWebView' }
+          if ($profiles) { throw "WebView2 data found in package: $profiles" }
           Compress-Archive -Path dist/imhotep-windows-x64 -DestinationPath ${{ matrix.artifact }}
+
+      - name: Linux installers
+        if: runner.os == 'Linux'
+        run: |
+          bash packaging/linux.sh dist/imhotep-linux-x64
+          dpkg-deb -I imhotep-linux-x64.deb
+          rpm -qpi imhotep-linux-x64.rpm
+
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:IMHOTEP_VERSION = (Get-Content Cargo.toml | Select-String '^version = "([0-9.]+)"').Matches[0].Groups[1].Value
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup --no-progress -y }
+          & $compiler packaging\Imhotep.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          $dir = Join-Path $env:RUNNER_TEMP 'ImhotepCheck'
+          $setup = Start-Process .\imhotep-windows-setup.exe -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installation failed" }
+          & "$dir\Imhotep.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "Installed executable failed" }
+
+      - name: Sign Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          IMHOTEP_SIGNING_PFX_BASE64: ${{ secrets.IMHOTEP_SIGNING_PFX_BASE64 }}
+          IMHOTEP_SIGNING_PASSWORD: ${{ secrets.IMHOTEP_SIGNING_PASSWORD }}
+          IMHOTEP_REQUIRE_SIGNATURE: ${{ vars.IMHOTEP_REQUIRE_SIGNATURE }}
+        run: ./packaging/sign-windows.ps1 -Path ./imhotep-windows-setup.exe
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+          path: |
+            ${{ matrix.artifact }}
+            imhotep-windows-setup.exe
+            imhotep-linux-x64.deb
+            imhotep-linux-x64.rpm
+            imhotep-linux-x64.AppImage
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release:'))
+    needs: [build, sdk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: packages
+      - name: Publish portable packages
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          unzip -tq imhotep-windows-x64.zip
+          gzip -t imhotep-linux-x64.tar.gz
+          sha256sum imhotep-windows-x64.zip imhotep-windows-setup.exe imhotep-linux-x64.{tar.gz,deb,rpm,AppImage} > SHA256SUMS.txt
+          version=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' ../Cargo.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          TAG="v$version"
+          tag_args=(--verify-tag)
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            # Cria a tag somente após todos os testes passarem. A API rejeita tags existentes.
+            gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT" --silent
+          else
+            [[ "${GITHUB_REF#refs/tags/}" == "$TAG" ]]
+          fi
+          gh release create "$TAG" "${tag_args[@]}" --title "Imhotep Studio $TAG" \
+            --notes 'Windows x64 — Execute imhotep-windows-setup.exe ou baixe imhotep-windows-x64.zip, extraia a pasta inteira e abra Imhotep.exe. Mantenha engine ao lado do executável. Não precisa instalar Visual Studio, Bun ou Rust.
+
+          Linux x64 — Use DEB, RPM, AppImage ou extraia imhotep-linux-x64.tar.gz e execute imhotep. Requer GLIBC 2.35 ou posterior.
+
+          O painel WebView usa WebView2 Runtime no Windows ou WebKitGTK 4.1 com Python GI e X11 no Linux. Consulte docs/Studio-0.15.md.
+
+          Antes de atualizar, feche o editor e faça backup da pasta data.' \
+            imhotep-windows-x64.zip imhotep-windows-setup.exe imhotep-linux-x64.{tar.gz,deb,rpm,AppImage} SHA256SUMS.txt

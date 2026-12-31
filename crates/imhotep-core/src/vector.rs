@@ -390,3 +390,16 @@ pub fn path_to_contours(path: &BezPath) -> Vec<VectorContour> {
     }
     contours
 }
+
+/// Translate all branches meeting at one point without changing their tangents.
+pub fn move_junction(paths:&mut [VectorContour],from:(f64,f64),to:(f64,f64)){
+    for a in paths.iter_mut().flat_map(|p|&mut p.anchors){
+        if (a.x,a.y)==from {
+            for h in [&mut a.handle_in,&mut a.handle_out].into_iter().flatten(){
+                h.0+=to.0-from.0;
+                h.1+=to.1-from.1;
+            }
+            (a.x,a.y)=to;
+        }
+    }
+}

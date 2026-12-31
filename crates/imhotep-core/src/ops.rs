@@ -24,6 +24,11 @@ pub enum Operation {
     RenameProject {
         name: String,
     },
+    SwitchVariant {
+        id: String,
+        #[serde(rename = "componentId")]
+        component_id: String,
+    },
     CreateComponent {
         id: String,
     },
@@ -48,6 +53,10 @@ pub enum Operation {
     },
     DeletePage {
         id: String,
+    },
+    EditBoolean {
+        id: String,
+        operation: Option<BooleanKind>,
     },
     Boolean {
         ids: Vec<String>,
@@ -113,7 +122,7 @@ pub enum Operation {
     },
 }
 
-const IMMUTABLE_KEYS: &[&str] = &["id", "type"];
+const IMMUTABLE_KEYS: &[&str] = &["id", "type", "booleanSource"];
 const NON_PROPAGATED_KEYS: &[&str] = &[
     "id",
     "type",
@@ -138,6 +147,9 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
 
     for op in operations {
         match op {
+            Operation::SwitchVariant { id, component_id } => {
+                switch_variant(&mut doc, id, component_id)?
+            }
             Operation::CreateNode { node } => {
                 if doc.nodes.iter().any(|n| n.id == node.id) {
                     return Err(CoreError::bad_request("ID já existe"));
@@ -156,6 +168,15 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                     .position(|n| n.id == *id)
                     .ok_or_else(|| CoreError::not_found("Elemento não encontrado"))?;
 
+                if doc.nodes[idx].boolean_source.is_some()
+                    && ["pathData", "pathWidth", "pathHeight"]
+                        .iter()
+                        .any(|key| changes.contains_key(*key))
+                {
+                    return Err(CoreError::bad_request(
+                        "Separe as formas antes de editar o caminho",
+                    ));
+                }
                 // Apply recursive constraints resize when resizing a free-layout frame
                 let is_frame = doc.nodes[idx].node_type == NodeType::Frame;
                 let new_w = changes.get("width").and_then(Value::as_f64);
@@ -183,7 +204,10 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                 let mut updated: Node = serde_json::from_value(val)?;
 
                 // Track instance overrides
-                if updated.source_id.is_some() && updated.component_main != Some(true) {
+                if updated.source_id.is_some()
+                    && updated.component_main != Some(true)
+                    && !changes.contains_key("instanceOverrides")
+                {
                     for k in changes.keys() {
                         if !updated.instance_overrides.contains(k) {
                             updated.instance_overrides.push(k.clone());
@@ -321,10 +345,8 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                         clone.y = *y;
                     } else {
                         clone.component_id = None;
-                        clone.parent_id = src
-                            .parent_id
-                            .as_ref()
-                            .and_then(|p| id_map.get(p).cloned());
+                        clone.parent_id =
+                            src.parent_id.as_ref().and_then(|p| id_map.get(p).cloned());
                     }
                     doc.nodes.push(clone);
                 }
@@ -351,11 +373,82 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
             }
             Operation::DeletePage { id } => {
                 if doc.pages.len() <= 1 {
-                    return Err(CoreError::bad_request("Não é possível remover a última página"));
+                    return Err(CoreError::bad_request(
+                        "Não é possível remover a última página",
+                    ));
                 }
                 doc.pages.retain(|p| p.id != *id);
-                doc.nodes.retain(|n| n.page_id.as_deref() != Some(id.as_str()));
+                doc.nodes
+                    .retain(|n| n.page_id.as_deref() != Some(id.as_str()));
                 had_delete = true;
+            }
+            Operation::EditBoolean { id, operation } => {
+                let index = doc
+                    .nodes
+                    .iter()
+                    .position(|n| n.id == *id)
+                    .ok_or_else(|| CoreError::not_found("Forma ausente"))?;
+                let n = &mut doc.nodes[index];
+                let mut src = n
+                    .boolean_source
+                    .take()
+                    .ok_or_else(|| CoreError::bad_request("Sem formas originais"))?;
+                let [x, y, w, h] = src.bounds;
+                if n.locked || w <= 0. || h <= 0. || src.operands.len() < 2 {
+                    return Err(CoreError::bad_request(
+                        "Forma bloqueada ou composição inválida",
+                    ));
+                }
+                let (sx, sy) = (n.width / w, n.height / h);
+                let angle = n.rotation.unwrap_or_default();
+                let (sin, cos) = angle.to_radians().sin_cos();
+                for (_, a) in &mut src.operands {
+                    if (sx - sy).abs() > 1e-8
+                        && (a.rotation.unwrap_or_default() != 0.
+                            || a.radius.unwrap_or_default() > 0.
+                            || matches!(a.node_type, NodeType::Polygon | NodeType::Star))
+                    {
+                        return Err(CoreError::bad_request("Restaure as proporções da composição para preservar as curvas e rotações"));
+                    }
+                    // Scale around the original bounding box, then rotate each center.
+                    let dx = (a.x + a.width / 2. - x - w / 2.) * sx;
+                    let dy = (a.y + a.height / 2. - y - h / 2.) * sy;
+                    a.width *= sx;
+                    a.height *= sy;
+                    a.radius = a.radius.map(|r| r * sx);
+                    a.x = n.x + (n.width - a.width) / 2. + dx * cos - dy * sin;
+                    a.y = n.y + (n.height - a.height) / 2. + dx * sin + dy * cos;
+                    if angle != 0. {
+                        a.rotation = Some(a.rotation.unwrap_or_default() + angle);
+                    }
+                    a.page_id = n.page_id.clone();
+                    a.parent_id = n.parent_id.clone();
+                }
+                if let Some(op) = operation {
+                    let refs = src.operands.iter().map(|(_, a)| a).collect::<Vec<_>>();
+                    let path = boolean_combine(&refs, *op, id.clone())?;
+                    src.operation = *op;
+                    src.bounds = [path.x, path.y, path.width, path.height];
+                    [n.x, n.y, n.width, n.height] = src.bounds;
+                    n.rotation = None;
+                    n.path_data = path.path_data;
+                    n.path_width = path.path_width;
+                    n.path_height = path.path_height;
+                    if n.name.starts_with("Boolean ") {
+                        n.name = path.name;
+                    }
+                    n.boolean_source = Some(src);
+                } else {
+                    doc.nodes.remove(index);
+                    src.operands.sort_by_key(|(z, _)| *z);
+                    for (z, a) in src.operands {
+                        if doc.node(&a.id).is_some() {
+                            return Err(CoreError::bad_request("ID da forma original em uso"));
+                        }
+                        doc.nodes.insert(z.min(doc.nodes.len()), a);
+                    }
+                    had_delete = true;
+                }
             }
             Operation::Boolean {
                 ids,
@@ -370,9 +463,42 @@ pub fn apply_operations(document: &Document, operations: &[Operation]) -> CoreRe
                         .ok_or_else(|| CoreError::not_found("Elemento não encontrado"))?;
                     refs.push(n);
                 }
-                let result = boolean_combine(&refs, *operation, id.clone().unwrap_or_else(new_id))?;
+                let mut result =
+                    boolean_combine(&refs, *operation, id.clone().unwrap_or_else(new_id))?;
                 if !keep_originals {
                     let remove_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                    if remove_set.len() != refs.len()
+                        || refs.iter().any(|a| {
+                            a.locked
+                                || a.page_id != result.page_id
+                                || a.parent_id != result.parent_id
+                                || !matches!(
+                                    a.node_type,
+                                    NodeType::Rectangle
+                                        | NodeType::Ellipse
+                                        | NodeType::Path
+                                        | NodeType::Star
+                                        | NodeType::Polygon
+                                )
+                        })
+                    {
+                        return Err(CoreError::bad_request(
+                            "Selecione formas distintas, desbloqueadas e do mesmo grupo",
+                        ));
+                    }
+                    result.boolean_source = Some(Box::new(BooleanSource {
+                        operation: *operation,
+                        bounds: [result.x, result.y, result.width, result.height],
+                        operands: refs
+                            .into_iter()
+                            .map(|a| {
+                                (
+                                    doc.nodes.iter().position(|b| b.id == a.id).unwrap(),
+                                    a.clone(),
+                                )
+                            })
+                            .collect(),
+                    }));
                     doc.nodes.retain(|n| !remove_set.contains(n.id.as_str()));
                     had_delete = true;
                 }
@@ -570,7 +696,8 @@ fn apply_constraints_resize(
         }
 
         if nodes[ci].node_type == NodeType::Frame
-            && ((nodes[ci].width - prev_cw).abs() > 1e-6 || (nodes[ci].height - prev_ch).abs() > 1e-6)
+            && ((nodes[ci].width - prev_cw).abs() > 1e-6
+                || (nodes[ci].height - prev_ch).abs() > 1e-6)
         {
             let cid = nodes[ci].id.clone();
             let cw = nodes[ci].width;
@@ -649,6 +776,14 @@ fn default_gap() -> f64 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenElementSpec {
+    #[serde(default, alias = "children", skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<ScreenElementSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
@@ -667,6 +802,8 @@ pub struct ScreenElementSpec {
     pub color: Option<String>,
     #[serde(default)]
     pub font_size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
 }
 
 pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Vec<Operation>)> {
@@ -746,18 +883,98 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
         }
 
         let kind = el.kind.as_deref().unwrap_or("text");
+        if !el.elements.is_empty() {
+            let layout = el.layout.unwrap_or(if kind == "row" {
+                LayoutMode::Horizontal
+            } else {
+                LayoutMode::Vertical
+            });
+            let pad = el.padding.unwrap_or(0.);
+            let gap = el.gap.unwrap_or(8.);
+            let width = if layout == LayoutMode::Horizontal {
+                2. * pad
+                    + (content_w - 2. * pad - gap * (el.elements.len() - 1) as f64)
+                        / el.elements.len() as f64
+            } else {
+                content_w
+            };
+            if width <= 2. * pad {
+                return Err(CoreError::bad_request(
+                    "Largura insuficiente para as colunas",
+                ));
+            }
+            let nested = ScreenSpec {
+                name: el.name.clone().unwrap_or_else(|| kind.into()),
+                width,
+                height: el.height.unwrap_or(120.),
+                background: el.fill.clone(),
+                padding: pad,
+                gap,
+                tokens: vec![],
+                elements: el.elements.clone(),
+            };
+            let (root, mut group) = build_screen(&nested, doc)?;
+            let heights: Vec<f64> = group
+                .iter()
+                .filter_map(|op| match op {
+                    Operation::CreateNode { node } if node.parent_id.as_ref() == Some(&root) => {
+                        Some(node.height)
+                    }
+                    Operation::InstantiateComponent { component_id, .. } => {
+                        doc.node(component_id).map(|n| n.height)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let h = el
+                .height
+                .unwrap_or(
+                    2. * pad
+                        + if layout == LayoutMode::Horizontal {
+                            heights.iter().copied().fold(1., f64::max)
+                        } else {
+                            heights.iter().sum::<f64>()
+                                + gap * heights.len().saturating_sub(1) as f64
+                        },
+                )
+                .max(1.);
+            if let Some(Operation::CreateNode { node }) = group.first_mut() {
+                node.parent_id = Some(frame_id.clone());
+                node.x = spec.padding;
+                node.y = y;
+                node.width = content_w;
+                node.height = h;
+                node.layout = Some(layout);
+                node.radius = None;
+                node.component_main = el.component;
+                if el.fill.is_none() {
+                    node.fill = None
+                }
+            }
+            ops.extend(group);
+            y += h + spec.gap;
+            continue;
+        }
         match kind {
             "heading" | "text" => {
                 let fs = el
                     .font_size
                     .unwrap_or(if kind == "heading" { 26.0 } else { 15.0 });
-                let h = el.height.unwrap_or(if kind == "heading" { 38.0 } else { 24.0 });
+                let h = el
+                    .height
+                    .unwrap_or(if kind == "heading" { 38.0 } else { 24.0 });
                 let (col, col_tok) = resolve_color(
                     el.color.as_deref().or(el.fill.as_deref()),
-                    if kind == "heading" { "#181920" } else { "#475569" },
+                    if kind == "heading" {
+                        "#181920"
+                    } else {
+                        "#475569"
+                    },
                 );
                 let mut t = Node::new_text(
-                    el.name.clone().unwrap_or_else(|| format!("Texto {}", i + 1)),
+                    el.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Texto {}", i + 1)),
                     spec.padding,
                     y,
                     content_w,
@@ -767,6 +984,9 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
                 t.parent_id = Some(frame_id.clone());
                 t.page_id = Some(page_id.clone());
                 t.font_size = Some(fs);
+                if let Some(family) = &el.font_family {
+                    t.font_family = Some(family.clone());
+                }
                 t.font_weight = Some(if kind == "heading" { 700 } else { 400 });
                 t.fill = Some(col);
                 if let Some(tok) = col_tok {
@@ -779,7 +999,9 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
                 let h = el.height.unwrap_or(48.0).max(40.0);
                 let (bg, bg_tok) = resolve_color(el.fill.as_deref(), "#565BFF");
                 let mut btn = Node::new_frame(
-                    el.name.clone().unwrap_or_else(|| format!("Botão {}", i + 1)),
+                    el.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Botão {}", i + 1)),
                     spec.padding,
                     y,
                     content_w,
@@ -817,7 +1039,9 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
             "input" => {
                 let h = el.height.unwrap_or(46.0);
                 let mut inp = Node::new_frame(
-                    el.name.clone().unwrap_or_else(|| format!("Campo {}", i + 1)),
+                    el.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Campo {}", i + 1)),
                     spec.padding,
                     y,
                     content_w,
@@ -853,7 +1077,9 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
             "card" => {
                 let h = el.height.unwrap_or(96.0);
                 let mut card = Node::new_frame(
-                    el.name.clone().unwrap_or_else(|| format!("Cartão {}", i + 1)),
+                    el.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Cartão {}", i + 1)),
                     spec.padding,
                     y,
                     content_w,
@@ -922,7 +1148,9 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
             _ => {
                 let h = el.height.unwrap_or(120.0);
                 let mut r = Node::new_rect(
-                    el.name.clone().unwrap_or_else(|| format!("Bloco {}", i + 1)),
+                    el.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Bloco {}", i + 1)),
                     spec.padding,
                     y,
                     content_w,
@@ -938,4 +1166,71 @@ pub fn build_screen(spec: &ScreenSpec, doc: &Document) -> CoreResult<(String, Ve
     }
 
     Ok((frame_id, ops))
+}
+// Keep instance identities and local overrides. Reject structural differences atomically.
+fn switch_variant(doc: &mut Document, root: &str, target: &str) -> CoreResult<()> {
+    let error = || CoreError::bad_request("Escolha uma variante da mesma família e estrutura");
+    let main = doc
+        .node(root)
+        .and_then(|n| n.component_id.as_deref())
+        .and_then(|id| doc.node(id))
+        .ok_or_else(error)?;
+    let set = main.component_set_id.as_deref().ok_or_else(error)?;
+    let variant = doc
+        .node(target)
+        .filter(|n| n.component_main == Some(true) && n.component_set_id.as_deref() == Some(set))
+        .ok_or_else(error)?;
+    let mut queue = vec![(doc.node(root).unwrap(), variant)];
+    let mut updates = vec![];
+    while let Some((instance, src)) = queue.pop() {
+        if instance.node_type != src.node_type || instance.locked {
+            return Err(error());
+        }
+        let old = serde_json::to_value(instance)?;
+        let mut value = serde_json::to_value(src)?;
+        for k in instance
+            .instance_overrides
+            .iter()
+            .map(String::as_str)
+            .chain(["id", "pageId", "parentId", "instanceOverrides"])
+        {
+            if matches!(
+                k,
+                "sourceId"
+                    | "type"
+                    | "componentMain"
+                    | "variant"
+                    | "componentSetId"
+                    | "componentId"
+            ) {
+                continue;
+            }
+            if let Some(v) = old.get(k) {
+                value[k] = v.clone()
+            } else {
+                value.as_object_mut().unwrap().remove(k);
+            }
+        }
+        let mut n: Node = serde_json::from_value(value)?;
+        n.source_id = Some(src.id.clone());
+        n.component_main = None;
+        n.component_id = None;
+        if instance.id == root {
+            n.x = instance.x;
+            n.y = instance.y;
+            n.component_id = Some(src.id.clone());
+        }
+        updates.push(n);
+        let left = doc.children_of(&instance.id);
+        let right = doc.children_of(&src.id);
+        if left.len() != right.len() {
+            return Err(error());
+        }
+        queue.extend(left.into_iter().zip(right));
+    }
+    for n in updates {
+        let id = n.id.clone();
+        *doc.node_mut(&id).unwrap() = n
+    }
+    Ok(())
 }

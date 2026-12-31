@@ -5,7 +5,16 @@ use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 static FONT_SYSTEM: OnceLock<Mutex<FontSystem>> = OnceLock::new();
 
 fn font_system() -> &'static Mutex<FontSystem> {
-    FONT_SYSTEM.get_or_init(|| Mutex::new(FontSystem::new()))
+    FONT_SYSTEM.get_or_init(|| {
+        let mut fs = FontSystem::new();
+        for (_, bytes) in imhotep_core::fonts::FACES {
+            fs.db_mut().load_font_data(bytes.to_vec());
+        }
+        for bytes in imhotep_core::fonts::BOLD {
+            fs.db_mut().load_font_data(bytes.to_vec());
+        }
+        Mutex::new(fs)
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -39,8 +48,19 @@ pub fn wrap_text_lines(
     buffer.set_size(&mut fs, Some(max_width.max(24.0) as f32), None);
 
     let family = match family_name {
-        "JetBrains Mono" | "monospace" => Family::Monospace,
+        "JetBrains Mono" | "monospace" => Family::Name("JetBrains Mono"),
+        "Inter" | "Newsreader" => Family::Name(family_name),
         _ => Family::SansSerif,
+    };
+    let weight = match family_name {
+        "Inter" | "Newsreader" | "JetBrains Mono" | "monospace" => {
+            if weight >= 600 {
+                700
+            } else {
+                400
+            }
+        }
+        _ => weight,
     };
     let attrs = Attrs::new().family(family).weight(Weight(weight));
     buffer.set_text(&mut fs, text, &attrs, Shaping::Advanced, None);

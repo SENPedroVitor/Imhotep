@@ -45,6 +45,7 @@ fn camera_snap_hittest_and_vello_scene_generation() {
         StudioMode::Motion,
     ] {
         let props = CanvasProps {
+        preview: None,
             agents: vec![("Kendrick".into(), 120., 80.)],
             document: Arc::clone(&doc),
             layout: Arc::clone(&layout),
@@ -61,6 +62,8 @@ fn camera_snap_hittest_and_vello_scene_generation() {
             inline_editing: None,
             vector_editing: None,
             animation_time_ms: if mode == StudioMode::Motion { 250.0 } else { 0.0 },
+        agent_state: Default::default(),
+        agent_elapsed_ms: 0.,
             alt_pressed: mode == StudioMode::Dev,
         };
         let scene = build_vello_scene(&props, &OverlayState::default(), 1280.0, 800.0, 1.0);
@@ -77,6 +80,7 @@ fn vello_scene_draws_avatar_nodes() {
     doc.nodes.push(node);
     let layout = Arc::new(compute_layout(&doc));
     let props = CanvasProps {
+        preview: None,
         agents: Vec::new(),
         document: Arc::new(doc),
         layout,
@@ -93,6 +97,8 @@ fn vello_scene_draws_avatar_nodes() {
         inline_editing: None,
         vector_editing: None,
         animation_time_ms: 0.0,
+        agent_state: Default::default(),
+        agent_elapsed_ms: 0.,
         alt_pressed: false,
     };
     let scene = build_vello_scene(&props, &OverlayState::default(), 800.0, 600.0, 1.0);
